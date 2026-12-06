@@ -1,0 +1,23 @@
+{
+	"name": "@uffici-for-acp/codex",
+	"private": true,
+	"type": "module",
+	"license": "Apache-2.0",
+	"exports": {
+		".": "./src/index.ts"
+	},
+	"scripts": {
+		"mock": "node dev/model-mock/server.ts",
+		"mock:smoke": "node dev/model-mock/smoke.ts",
+		"probe": "node dev/contract.ts",
+		"probe:fixture": "node dev/contract.ts --fixture"
+	},
+	"dependencies": {
+		"@uffici-for-acp/core": "workspace:*",
+		"smol-toml": "1.9.1"
+	},
+	"devDependencies": {
+		"@agentclientprotocol/codex-acp": "2.13.0",
+		"@openai/codex": "0.172.0"
+	}
+}

@@ -1,0 +1,9 @@
+{
+	"_source": "The paths the pinned Codex (0.172.0, through @agentclientprotocol/codex-acp 2.13.0) requested of a mock: #3386 row e-2, confirmed by this mock's smoke run (#3289). A path the contract probe (#3290) sees is added here with the answer it gets; every other path is answered 404 and logged unknown_path.",
+	"paths": [
+		{
+			"path": "POST /v1/responses",
+			"answer": "responses"
+		}
+	]
+}

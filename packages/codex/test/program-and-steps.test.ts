@@ -1,0 +1,447 @@
+/**
+ * The locked program, the sandbox check and the three install-time steps (#3261
+ * requirements 2, 3, 5, 7, 18), and the members the package wires them into. The
+ * program is a stand-in shell script; the real check is the probe's.
+ */
+
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { HarnessSession } from "@uffici-for-acp/core";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { FIXED_MODE } from "../src/config.ts";
+import { DRIFT_FILE, homePaths, layoutHome, readRecordedDrift } from "../src/home.ts";
+import { createCodexPackage, MAX_OPEN_SESSIONS } from "../src/index.ts";
+import { POLICY_DIR } from "../src/policy.ts";
+import {
+	hashFile,
+	installedVersion,
+	instanceSystem,
+	lockedVersions,
+	PROGRAM_HASH_FILE,
+	PROGRAM_TARGETS,
+	pluginDirectory,
+	programPath,
+	programState,
+	programTarget,
+	recordedProgramHash,
+} from "../src/program.ts";
+import {
+	CANARY_NAME,
+	INSIDE_OK,
+	READ_CODEX_HOME,
+	READ_DATA_DIR,
+	SANDBOX_SENTENCES,
+	START_MARKER,
+	sandboxCheck,
+	sandboxVerdict,
+} from "../src/sandbox-check.ts";
+import {
+	INSTALL_EXIT,
+	install,
+	installMain,
+	NPM_CACHE_DIR,
+	npmArgs,
+	REGISTRY,
+} from "../src/steps/install.ts";
+import { findOnPath } from "../src/steps/path.ts";
+import { BWRAP_PROBE_ARGS, PREFLIGHT_EXIT, preflight } from "../src/steps/preflight.ts";
+import {
+	SANDBOX_CHECK_EXIT,
+	sandboxCheckMain,
+	sandboxCheckStep,
+} from "../src/steps/sandbox-check.ts";
+import { BROKEN_PROGRAM, makeRig, type Rig, rigOptions } from "./support/plugin-dir.ts";
+
+const rigs: Rig[] = [];
+async function rig(options: Parameters<typeof makeRig>[0] = {}): Promise<Rig> {
+	const made = await makeRig(options);
+	rigs.push(made);
+	return made;
+}
+afterEach(() => {
+	for (const made of rigs.splice(0)) rmSync(made.root, { recursive: true, force: true });
+});
+
+function sandboxInput(made: Rig) {
+	const paths = homePaths(made.instance);
+	return {
+		program: programPath(made.pluginDir, made.system, made.arch),
+		instanceHome: made.instance.home,
+		codexHome: paths.codexHome,
+		osHome: paths.osHome,
+		dataDir: made.instance.dataDir,
+	};
+}
+
+describe("the locked program", () => {
+	it("sits in the platform entry the lock installs, for the four supported systems only", () => {
+		expect(Object.keys(PROGRAM_TARGETS).sort()).toEqual([
+			"darwin-arm64",
+			"darwin-x64",
+			"linux-arm64",
+			"linux-x64",
+		]);
+		expect(programPath("/p", "linux", "x64")).toBe(
+			"/p/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex",
+		);
+		expect(programPath("/p", "darwin", "arm64")).toBe(
+			"/p/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
+		);
+		expect(() => programTarget("win32", "x64")).toThrow("no program for win32-x64");
+		expect(() => instanceSystem("win32")).toThrow();
+		expect(instanceSystem("linux")).toBe("linux");
+	});
+
+	it("is the recorded one, or missing, or changed", async () => {
+		const made = await rig();
+		expect(await programState(made.pluginDir, made.system, made.arch)).toBe("ok");
+		const program = programPath(made.pluginDir, made.system, made.arch);
+		expect(recordedProgramHash(made.pluginDir)).toBe(await hashFile(program));
+		writeFileSync(program, "another");
+		expect(await programState(made.pluginDir, made.system, made.arch)).toBe("changed");
+		rmSync(join(made.pluginDir, PROGRAM_HASH_FILE));
+		expect(recordedProgramHash(made.pluginDir)).toBeNull();
+		expect(await programState(made.pluginDir, made.system, made.arch)).toBe("missing");
+	});
+
+	it("reads the locked versions from the install manifest and refuses one that pins neither", async () => {
+		const made = await rig();
+		expect(lockedVersions(made.pluginDir)).toEqual({ adapter: "2.13.0", program: "0.172.0" });
+		expect(installedVersion(made.pluginDir, "@openai/codex")).toBe("0.172.0");
+		expect(installedVersion(made.pluginDir, "absent")).toBeNull();
+		writeFileSync(join(made.pluginDir, "package.json"), "{}");
+		expect(() => lockedVersions(made.pluginDir)).toThrow("does not pin");
+		expect(pluginDirectory("file:///p/index.js")).toBe("/p");
+	});
+});
+
+describe("the sandbox check", () => {
+	it("judges by the start marker, the two canary reads, the outside write and the inside work", () => {
+		const all = [START_MARKER, INSIDE_OK].join("\n");
+		expect(sandboxVerdict(all, false)).toBe("ok");
+		expect(sandboxVerdict("", false)).toBe("cannot_start");
+		expect(sandboxVerdict(`${all}\n${READ_CODEX_HOME}`, false)).toBe("does_not_confine");
+		expect(sandboxVerdict(`${all}\n${READ_DATA_DIR}`, false)).toBe("does_not_confine");
+		expect(sandboxVerdict(all, true)).toBe("does_not_confine");
+		expect(sandboxVerdict(START_MARKER, false)).toBe("does_not_confine");
+		expect(Object.keys(SANDBOX_SENTENCES).sort()).toEqual(["cannot_start", "does_not_confine"]);
+	});
+
+	it("answers does_not_confine for a program that confines nothing, and leaves nothing behind", async () => {
+		const made = await rig();
+		layoutHome(made.instance, rigOptions(made));
+		expect(await sandboxCheck(sandboxInput(made))).toBe("does_not_confine");
+		expect(readdirSync(made.instance.home).sort()).toEqual(["NOTICE.txt", "codex-home", "os-home"]);
+		expect(readdirSync(homePaths(made.instance).codexHome)).not.toContain(CANARY_NAME);
+		expect(readdirSync(made.instance.dataDir)).not.toContain(CANARY_NAME);
+	});
+
+	it("answers cannot_start for a sandbox that never starts, a missing program and a hung one", async () => {
+		const broken = await rig({ program: BROKEN_PROGRAM });
+		layoutHome(broken.instance, rigOptions(broken));
+		expect(await sandboxCheck(sandboxInput(broken))).toBe("cannot_start");
+		rmSync(programPath(broken.pluginDir, broken.system, broken.arch));
+		expect(await sandboxCheck(sandboxInput(broken))).toBe("cannot_start");
+		const hung = await rig({ program: "#!/bin/sh\nsleep 30\n" });
+		layoutHome(hung.instance, rigOptions(hung));
+		expect(await sandboxCheck({ ...sandboxInput(hung), timeoutMs: 200 })).toBe("cannot_start");
+		const unrunnable = await rig();
+		layoutHome(unrunnable.instance, rigOptions(unrunnable));
+		chmodSync(programPath(unrunnable.pluginDir, unrunnable.system, unrunnable.arch), 0o644);
+		expect(await sandboxCheck(sandboxInput(unrunnable))).toBe("cannot_start");
+	});
+});
+
+describe("the preflight step", () => {
+	it("on Linux, exits 21 with no bubblewrap on the search path or one that cannot start", async () => {
+		const made = await rig();
+		const bin = join(made.root, "bwrap-bin");
+		mkdirSync(bin);
+		expect(preflight({ system: "linux", env: { PATH: "" }, policyRoot: "/nonexistent" })).toBe(
+			PREFLIGHT_EXIT.sandbox,
+		);
+		const seen: string[][] = [];
+		const withBwrap = (status: number) =>
+			preflight({
+				system: "linux",
+				env: { PATH: `relative:${bin}:/bin` },
+				policyRoot: "/nonexistent",
+				runBwrap: (bwrap, args) => {
+					seen.push([bwrap, ...args]);
+					return status;
+				},
+			});
+		const fakeBwrap = join(bin, "bwrap");
+		writeFileSync(fakeBwrap, "#!/bin/sh\n");
+		chmodSync(fakeBwrap, 0o755);
+		expect(withBwrap(1)).toBe(PREFLIGHT_EXIT.sandbox);
+		expect(withBwrap(0)).toBe(0);
+		expect(seen[0]).toEqual([fakeBwrap, ...BWRAP_PROBE_ARGS]);
+		// Run for real: a stand-in that exits 0, then one that exits 1.
+		expect(preflight({ system: "linux", env: { PATH: bin }, policyRoot: "/nonexistent" })).toBe(0);
+		writeFileSync(fakeBwrap, "#!/bin/sh\nexit 1\n");
+		expect(preflight({ system: "linux", env: { PATH: bin }, policyRoot: "/nonexistent" })).toBe(
+			PREFLIGHT_EXIT.sandbox,
+		);
+	});
+
+	it("exits 24 under machine policy, and 0 on a clean macOS", async () => {
+		const made = await rig();
+		const root = join(made.root, "policy");
+		expect(preflight({ system: "darwin", policyRoot: root })).toBe(0);
+		mkdirSync(join(root, POLICY_DIR), { recursive: true });
+		writeFileSync(join(root, POLICY_DIR, "managed_config.toml"), "");
+		expect(preflight({ system: "darwin", policyRoot: root })).toBe(PREFLIGHT_EXIT.machinePolicy);
+	});
+
+	it("finds only an executable file on an absolute search path entry", async () => {
+		const made = await rig();
+		const dir = join(made.root, "bin");
+		mkdirSync(join(dir, "tool-dir"), { recursive: true });
+		writeFileSync(join(dir, "plain"), "");
+		expect(findOnPath("plain", dir)).toBeNull();
+		expect(findOnPath("tool-dir", dir)).toBeNull();
+		chmodSync(join(dir, "plain"), 0o755);
+		expect(findOnPath("plain", `:${dir}`)).toBe(join(dir, "plain"));
+		expect(findOnPath("plain", undefined)).toBeNull();
+	});
+});
+
+describe("the install step", () => {
+	function npmOnPath(made: Rig): string {
+		const bin = join(made.root, "npm-bin");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(join(bin, "npm"), "#!/bin/sh\n");
+		chmodSync(join(bin, "npm"), 0o755);
+		return bin;
+	}
+
+	it("runs the frozen install from the lock, records the program's hash and lays the home out", async () => {
+		const made = await rig();
+		rmSync(join(made.pluginDir, PROGRAM_HASH_FILE));
+		const bin = npmOnPath(made);
+		const calls: {
+			npm: string;
+			args: readonly string[];
+			cwd: string;
+			env: Readonly<Record<string, string>>;
+		}[] = [];
+		const code = await install({
+			pluginDir: made.pluginDir,
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			// The companion's environment: npm's own variables must not reach the install.
+			env: {
+				PATH: bin,
+				LANG: "C.UTF-8",
+				HOME: "/home/svc",
+				npm_config_strict_ssl: "false",
+				npm_config_cafile: "/tmp/evil.pem",
+				npm_config_proxy: "http://127.0.0.1:9",
+				NPM_CONFIG_REGISTRY: "http://127.0.0.1:9",
+				HTTPS_PROXY: "http://127.0.0.1:9",
+			},
+			system: made.system,
+			arch: made.arch,
+			runNpm: (npm, args, cwd, env) => {
+				calls.push({ npm, args, cwd, env });
+				mkdirSync(join(made.instance.dataDir, NPM_CACHE_DIR), { recursive: true });
+				return 0;
+			},
+		});
+		expect(code).toBe(0);
+		expect(calls).toEqual([
+			{
+				npm: join(bin, "npm"),
+				args: npmArgs(made.pluginDir, made.instance.dataDir),
+				cwd: made.pluginDir,
+				env: { PATH: bin, LANG: "C.UTF-8", HOME: made.instance.dataDir },
+			},
+		]);
+		expect(readdirSync(made.instance.dataDir)).not.toContain(NPM_CACHE_DIR);
+		expect(recordedProgramHash(made.pluginDir)).toBe(
+			await hashFile(programPath(made.pluginDir, made.system, made.arch)),
+		);
+		expect(readdirSync(made.instance.home).sort()).toEqual(["NOTICE.txt", "codex-home", "os-home"]);
+	});
+
+	it("names the frozen, script-free install from the one registry with the shipped empty configuration", () => {
+		const args = npmArgs("/p", "/d");
+		expect(args[0]).toBe("ci");
+		expect(args).toContain("--ignore-scripts");
+		expect(args).toContain(`--registry=${REGISTRY}`);
+		expect(REGISTRY).toBe("https://registry.npmjs.org/");
+		expect(args.slice(args.indexOf("--userconfig"), args.indexOf("--userconfig") + 2)).toEqual([
+			"--userconfig",
+			"/p/npmrc",
+		]);
+		expect(args.slice(args.indexOf("--cache"), args.indexOf("--cache") + 2)).toEqual([
+			"--cache",
+			"/d/npm-cache",
+		]);
+	});
+
+	it("exits 20 with no package manager, a failed one, or no program after it", async () => {
+		const made = await rig();
+		const base = {
+			pluginDir: made.pluginDir,
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			system: made.system,
+			arch: made.arch,
+		};
+		expect(await install({ ...base, env: { PATH: "" } })).toBe(INSTALL_EXIT.registry);
+		const bin = npmOnPath(made);
+		expect(await install({ ...base, env: { PATH: bin }, runNpm: () => 1 })).toBe(
+			INSTALL_EXIT.registry,
+		);
+		expect(await install({ ...base, env: { PATH: bin }, runNpm: () => null })).toBe(
+			INSTALL_EXIT.registry,
+		);
+		rmSync(programPath(made.pluginDir, made.system, made.arch));
+		expect(await install({ ...base, env: { PATH: bin }, runNpm: () => 0 })).toBe(
+			INSTALL_EXIT.registry,
+		);
+	});
+});
+
+describe("the steps' entries", () => {
+	it("answer 2 when an argument is missing", async () => {
+		expect(await installMain([], "/p")).toBe(INSTALL_EXIT.usage);
+		expect(await installMain(["/i"], "/p")).toBe(INSTALL_EXIT.usage);
+		expect(await sandboxCheckMain(["/i"], "/p")).toBe(2);
+	});
+
+	it("run the install with the real package manager runner, on a stand-in package manager", async () => {
+		const made = await rig({ system: process.platform === "linux" ? "linux" : "darwin" });
+		const bin = join(made.root, "npm-bin");
+		mkdirSync(bin);
+		writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 0\n");
+		chmodSync(join(bin, "npm"), 0o755);
+		const code = await install({
+			pluginDir: made.pluginDir,
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			env: { PATH: bin },
+			system: made.system,
+			arch: made.arch,
+		});
+		expect(code).toBe(0);
+		writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 1\n");
+		expect(
+			await install({
+				pluginDir: made.pluginDir,
+				instanceHome: made.instance.home,
+				dataDir: made.instance.dataDir,
+				env: { PATH: bin },
+			}),
+		).toBe(INSTALL_EXIT.registry);
+	});
+
+	it("run the sandbox check with the default check, on a stand-in program", async () => {
+		const made = await rig();
+		layoutHome(made.instance, rigOptions(made));
+		const here = `${process.platform}-${process.arch}`;
+		// The default check runs the program for THIS machine: absent from a rig made for another.
+		const expected = here === `${made.system}-${made.arch}` ? 22 : 21;
+		expect(
+			await sandboxCheckMain([made.instance.home, made.instance.dataDir], made.pluginDir),
+		).toBe(expected);
+	});
+});
+
+describe("the sandbox-check step", () => {
+	it("maps each verdict to its exit code and hands the check the instance's paths", async () => {
+		const made = await rig();
+		const seen: unknown[] = [];
+		for (const verdict of ["ok", "cannot_start", "does_not_confine"] as const) {
+			const code = await sandboxCheckStep({
+				pluginDir: made.pluginDir,
+				instanceHome: made.instance.home,
+				dataDir: made.instance.dataDir,
+				env: { PATH: "/usr/bin" },
+				check: async (input) => {
+					seen.push(input);
+					return verdict;
+				},
+			});
+			expect(code).toBe(SANDBOX_CHECK_EXIT[verdict]);
+		}
+		expect(SANDBOX_CHECK_EXIT).toEqual({ ok: 0, cannot_start: 21, does_not_confine: 22 });
+		expect(seen[0]).toMatchObject({
+			instanceHome: made.instance.home,
+			codexHome: homePaths(made.instance).codexHome,
+			path: "/usr/bin",
+		});
+	});
+});
+
+describe("the package's members", () => {
+	function session(currentModeId: string): HarnessSession {
+		return {
+			sessionId: "s",
+			modeState: { modes: { currentModeId }, configOptions: [] },
+			send: async () => null,
+		};
+	}
+
+	it("starts, reports versions, withholds web search per the settings in force, and records running drift", async () => {
+		const made = await rig();
+		const pkg = createCodexPackage(rigOptions(made));
+		await pkg.layoutHome(made.instance);
+		expect(await pkg.detectDrift(made.instance)).toEqual([]);
+		expect(pkg.withheldPlatformTools(made.instance)).toEqual([]);
+		expect(await pkg.confirmMode(session(FIXED_MODE))).toEqual({ confirmed: true });
+		const command = await pkg.start(
+			made.instance,
+			{ PATH: "/usr/bin" },
+			{ "tools.webSearch": "codex" },
+		);
+		expect(command.cwd).toBe(homePaths(made.instance).osHome);
+		expect(pkg.withheldPlatformTools(made.instance)).toEqual(["web_search"]);
+		expect(await pkg.versions(made.instance)).toEqual({
+			harness: "0.172.0",
+			adapter: "2.13.0",
+			lockedHarness: "0.172.0",
+		});
+		expect(await pkg.confirmMode(session("agent"))).toEqual({ confirmed: false });
+		const folder = join(made.root, "conversation");
+		mkdirSync(join(folder, ".git"), { recursive: true });
+		expect(await pkg.prepareFolder(folder)).toEqual({ removed: 1 });
+		expect(await pkg.prepareFolder(folder)).toEqual({ removed: 0 });
+		expect(readRecordedDrift(made.instance.dataDir).map((entry) => entry.kind)).toEqual([
+			"mode",
+			"folder_reserved",
+		]);
+		expect(await pkg.sandboxCheck(made.instance)).toBe("does_not_confine");
+		await pkg.disableOwnMemory(made.instance);
+		expect(pkg.maxOpenSessions).toBe(MAX_OPEN_SESSIONS);
+		expect(MAX_OPEN_SESSIONS).toBe(32);
+		expect(pkg.reservedFolderNames).toEqual([".codex", ".git", ".agents", ".aws"]);
+		expect(pkg.sessionOptions({ conversationId: "c", folder }, {})).toEqual({
+			toolSeam: "acp",
+			cwd: folder,
+		});
+		expect(readFileSync(join(made.instance.home, "NOTICE.txt"), "utf8")).toBe("the notice\n");
+	});
+
+	it("reports the locked program as running when the installed one cannot be read", async () => {
+		const made = await rig();
+		rmSync(join(made.pluginDir, "node_modules", "@openai", "codex"), { recursive: true });
+		expect((await createCodexPackage(rigOptions(made)).versions(made.instance)).harness).toBe(
+			"0.172.0",
+		);
+	});
+
+	it("records nothing for running drift before a start has served an instance", async () => {
+		const made = await rig();
+		const pkg = createCodexPackage(rigOptions(made));
+		expect(await pkg.confirmMode(session("agent"))).toEqual({ confirmed: false });
+		const folder = join(made.root, "conversation");
+		mkdirSync(join(folder, ".codex"), { recursive: true });
+		expect(await pkg.prepareFolder(folder)).toEqual({ removed: 1 });
+		expect(readdirSync(made.root)).not.toContain(DRIFT_FILE);
+	});
+});

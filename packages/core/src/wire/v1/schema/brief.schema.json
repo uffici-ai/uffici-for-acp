@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uffici.ai/wire/v1/brief.schema.json",
+  "title": "Brief",
+  "description": "companion → plugin. One request, one conversation. Exactly one request is open per conversation at a time.",
+  "type": "object",
+  "required": [
+    "v",
+    "type",
+    "requestId",
+    "conversationId",
+    "reason",
+    "cause",
+    "deadline",
+    "sinceCursor",
+    "throughCursor",
+    "resetSession",
+    "delta"
+  ],
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Protocol version. A shape change is a new version, never an edit of v1 in place."
+    },
+    "type": {
+      "const": "brief"
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "conversationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "The platform's ring-reason vocabulary, carried through verbatim."
+    },
+    "cause": {
+      "type": "object",
+      "required": [
+        "entryId",
+        "authorId"
+      ],
+      "properties": {
+        "entryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "description": "The recorded human cause this request answers. The plugin uses the cause's author as the inbound sender."
+    },
+    "deadline": {
+      "type": "string",
+      "format": "date-time",
+      "description": "After which the companion expires the request; the plugin need not enforce it."
+    },
+    "sinceCursor": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200,
+      "description": "Exclusive lower bound; null for a conversation's first brief."
+    },
+    "throughCursor": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Inclusive upper bound, fixed when the request opened. A redelivered brief recomputes the same range."
+    },
+    "resetSession": {
+      "type": "boolean",
+      "description": "The platform forces a fresh harness session; the plugin must not resume."
+    },
+    "delta": {
+      "type": "array",
+      "maxItems": 5000,
+      "items": {
+        "$ref": "entry.schema.json"
+      },
+      "description": "(sinceCursor, throughCursor], with the answering agent's OWN entries omitted — those arrive in the opener."
+    },
+    "context": {
+      "$ref": "context.schema.json",
+      "description": "OPTIONAL — absent from an older companion. When present, the plugin places it on the system side of EVERY turn, fresh or resumed, so an edit lands on the next answer."
+    },
+    "contextChanged": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "OPTIONAL — absent when nothing changed and from an older companion. The context levels a person changed since the agent last answered in this conversation; the plugin tells the model on the USER side of the turn, beside the reason, so it follows the current context and never blames itself for earlier messages the change contradicts.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "scope"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "scope": {
+            "type": "string",
+            "pattern": "^[a-z][a-z_]{0,31}$"
+          }
+        }
+      }
+    },
+    "channelSend": {
+      "type": "object",
+      "required": [
+        "channel",
+        "verdict",
+        "class",
+        "instruction"
+      ],
+      "properties": {
+        "channel": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "description": "The transport, e.g. whatsapp."
+        },
+        "verdict": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "description": "OPEN: template-only, block today."
+        },
+        "closesAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the window closed; absent for a channel with none."
+        },
+        "class": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{0,63}$",
+          "description": "OPEN: window_closed today. A class the plugin does not know still has its instruction placed."
+        },
+        "instruction": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The platform's sentence the agent relays to the person — placed with the context, never dropped."
+        }
+      },
+      "description": "OPTIONAL — absent whenever the channel sends and from an older companion. This conversation's channel will not send a free-form reply now (#3179); the plugin places the instruction on the SYSTEM side beside the context's missing parts, so the agent knows before it answers."
+    },
+    "personRequested": {
+      "type": "object",
+      "required": [
+        "channel",
+        "requestedAt",
+        "class",
+        "instruction"
+      ],
+      "properties": {
+        "channel": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "description": "The transport, e.g. whatsapp."
+        },
+        "requestedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the correspondent's handoff phrase landed."
+        },
+        "class": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{0,63}$",
+          "description": "OPEN: person_requested today. A class the plugin does not know still has its instruction placed."
+        },
+        "instruction": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The platform's sentence the agent relays to the person — placed with the context, never dropped."
+        }
+      },
+      "description": "OPTIONAL — absent when nobody asked and from an older companion. The correspondent sent the binding's exact handoff phrase (#3190) and the organization's members were alerted; the plugin places the instruction on the SYSTEM side beside the context's missing parts."
+    },
+    "platformFeatures": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "description": "OPTIONAL — absent from an older companion. The platform's feature list as the companion last heard it, empty when it heard none. OPEN vocabulary: a plugin acts only on a value it knows and ignores every other."
+    }
+  }
+}

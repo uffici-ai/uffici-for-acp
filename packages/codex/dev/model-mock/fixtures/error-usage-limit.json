@@ -1,0 +1,36 @@
+{
+	"reference": "https://developers.openai.com/api/docs/guides/rate-limits and https://developers.openai.com/api/docs/guides/error-codes (429 insufficient_quota); read 2026-12-05",
+	"request": {
+		"path": "/v1/responses",
+		"body": {
+			"model": "gpt-6.2-sol",
+			"stream": true,
+			"input": [
+				{
+					"type": "message",
+					"role": "user",
+					"content": [
+						{
+							"type": "input_text",
+							"text": "[usage-limit:u1]"
+						}
+					]
+				}
+			]
+		}
+	},
+	"expect": {
+		"status": 429,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"message": "The model mock served a failure. [error-canary]",
+				"type": "insufficient_quota",
+				"param": null,
+				"code": "insufficient_quota"
+			}
+		}
+	}
+}

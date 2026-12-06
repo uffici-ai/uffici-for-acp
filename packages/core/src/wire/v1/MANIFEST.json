@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "note": "The committed expectation for wire/v1. The companion's Go test asserts the goldens on disk match these counts exactly, so a golden added or deleted without updating this file fails \u2014 which is what stops the golden set from quietly thinning out.",
+  "schemas": [
+    "ack",
+    "brief",
+    "call",
+    "cancel",
+    "context",
+    "done",
+    "entry",
+    "hello",
+    "opener",
+    "post",
+    "ready",
+    "release",
+    "result"
+  ],
+  "validGoldensByFrame": {
+    "ack": 4,
+    "brief": 10,
+    "call": 2,
+    "cancel": 4,
+    "done": 4,
+    "hello": 11,
+    "opener": 2,
+    "post": 3,
+    "ready": 1,
+    "release": 3,
+    "result": 3
+  },
+  "invalidGoldensByCloseReason": {
+    "malformed_frame": 28,
+    "unsupported_version": 2
+  },
+  "invalidGoldensByCallDisposition": {
+    "malformed_payload": 1,
+    "unknown_call": 1
+  },
+  "totals": {
+    "schemas": 13,
+    "valid": 47,
+    "invalid": 32
+  },
+  "ops": {
+    "logs.push": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 4,
+      "invalidGoldens": 4
+    },
+    "tools.list": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 3,
+      "invalidGoldens": 2
+    },
+    "tools.call": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 3,
+      "invalidGoldens": 2
+    },
+    "tools.rerun": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 3,
+      "invalidGoldens": 1
+    },
+    "memory.recall": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 3,
+      "invalidGoldens": 2
+    },
+    "memory.remember": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 2,
+      "invalidGoldens": 1
+    },
+    "memory.forget": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 2,
+      "invalidGoldens": 1
+    },
+    "memory.unfold": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 3,
+      "invalidGoldens": 1
+    },
+    "files.download": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 3,
+      "invalidGoldens": 2
+    },
+    "files.upload": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 4,
+      "invalidGoldens": 2
+    },
+    "files.folder": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 2,
+      "invalidGoldens": 2
+    },
+    "status.report": {
+      "schemas": [
+        "request",
+        "result"
+      ],
+      "validGoldens": 3,
+      "invalidGoldens": 4
+    }
+  },
+  "opsNote": "Call ops carry their own payload schemas under ops/ and goldens under golden/ops/ \u2014 not frames, so they sit outside `schemas` and `totals`. A new op adds its row here; the Go test asserts the files on disk match it exactly."
+}

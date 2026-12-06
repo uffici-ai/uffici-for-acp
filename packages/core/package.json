@@ -1,0 +1,14 @@
+{
+	"name": "@uffici-for-acp/core",
+	"private": true,
+	"type": "module",
+	"license": "Apache-2.0",
+	"exports": {
+		".": "./src/index.ts",
+		"./prompt-frame": "./src/prompt/frame.ts",
+		"./tool-server-name": "./src/tools/server-name.ts"
+	},
+	"dependencies": {
+		"ws": "8.23.1"
+	}
+}

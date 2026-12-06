@@ -1,0 +1,241 @@
+{
+	"reference": "https://developers.openai.com/api/reference/resources/responses/streaming-events (the text answer's events) and https://developers.openai.com/api/reference/resources/responses/methods/create (the Response object); read 2026-12-05",
+	"request": {
+		"path": "/v1/responses",
+		"body": {
+			"model": "gpt-6.2-sol",
+			"stream": true,
+			"input": [
+				{
+					"type": "message",
+					"role": "user",
+					"content": [
+						{
+							"type": "input_text",
+							"text": "Hello"
+						}
+					]
+				}
+			]
+		}
+	},
+	"expect": {
+		"status": 200,
+		"headers": {
+			"content-type": "text/event-stream"
+		},
+		"events": [
+			{
+				"type": "response.created",
+				"response": {
+					"id": "resp_mock_1",
+					"object": "response",
+					"created_at": 1764892800,
+					"status": "in_progress",
+					"completed_at": null,
+					"error": null,
+					"incomplete_details": null,
+					"instructions": null,
+					"max_output_tokens": null,
+					"model": "gpt-6.2-sol",
+					"output": [],
+					"parallel_tool_calls": true,
+					"previous_response_id": null,
+					"reasoning": {
+						"effort": null,
+						"summary": null
+					},
+					"store": false,
+					"temperature": 1,
+					"text": {
+						"format": {
+							"type": "text"
+						}
+					},
+					"tool_choice": "auto",
+					"tools": [],
+					"top_p": 1,
+					"truncation": "disabled",
+					"usage": null,
+					"user": null,
+					"metadata": {}
+				},
+				"sequence_number": 0
+			},
+			{
+				"type": "response.in_progress",
+				"response": {
+					"id": "resp_mock_1",
+					"object": "response",
+					"created_at": 1764892800,
+					"status": "in_progress",
+					"completed_at": null,
+					"error": null,
+					"incomplete_details": null,
+					"instructions": null,
+					"max_output_tokens": null,
+					"model": "gpt-6.2-sol",
+					"output": [],
+					"parallel_tool_calls": true,
+					"previous_response_id": null,
+					"reasoning": {
+						"effort": null,
+						"summary": null
+					},
+					"store": false,
+					"temperature": 1,
+					"text": {
+						"format": {
+							"type": "text"
+						}
+					},
+					"tool_choice": "auto",
+					"tools": [],
+					"top_p": 1,
+					"truncation": "disabled",
+					"usage": null,
+					"user": null,
+					"metadata": {}
+				},
+				"sequence_number": 1
+			},
+			{
+				"type": "response.output_item.added",
+				"output_index": 0,
+				"item": {
+					"id": "msg_mock_2",
+					"type": "message",
+					"status": "in_progress",
+					"role": "assistant",
+					"content": []
+				},
+				"sequence_number": 2
+			},
+			{
+				"type": "response.content_part.added",
+				"item_id": "msg_mock_2",
+				"output_index": 0,
+				"content_index": 0,
+				"part": {
+					"type": "output_text",
+					"text": "",
+					"annotations": [],
+					"logprobs": []
+				},
+				"sequence_number": 3
+			},
+			{
+				"type": "response.output_text.delta",
+				"item_id": "msg_mock_2",
+				"output_index": 0,
+				"content_index": 0,
+				"delta": "[mock] Hello from the model mock.",
+				"sequence_number": 4,
+				"logprobs": []
+			},
+			{
+				"type": "response.output_text.done",
+				"item_id": "msg_mock_2",
+				"output_index": 0,
+				"content_index": 0,
+				"text": "[mock] Hello from the model mock.",
+				"sequence_number": 5,
+				"logprobs": []
+			},
+			{
+				"type": "response.content_part.done",
+				"item_id": "msg_mock_2",
+				"output_index": 0,
+				"content_index": 0,
+				"part": {
+					"type": "output_text",
+					"text": "[mock] Hello from the model mock.",
+					"annotations": [],
+					"logprobs": []
+				},
+				"sequence_number": 6
+			},
+			{
+				"type": "response.output_item.done",
+				"output_index": 0,
+				"item": {
+					"id": "msg_mock_2",
+					"type": "message",
+					"status": "completed",
+					"role": "assistant",
+					"content": [
+						{
+							"type": "output_text",
+							"text": "[mock] Hello from the model mock.",
+							"annotations": [],
+							"logprobs": []
+						}
+					]
+				},
+				"sequence_number": 7
+			},
+			{
+				"type": "response.completed",
+				"response": {
+					"id": "resp_mock_1",
+					"object": "response",
+					"created_at": 1764892800,
+					"status": "completed",
+					"completed_at": 1764892800,
+					"error": null,
+					"incomplete_details": null,
+					"instructions": null,
+					"max_output_tokens": null,
+					"model": "gpt-6.2-sol",
+					"output": [
+						{
+							"id": "msg_mock_2",
+							"type": "message",
+							"status": "completed",
+							"role": "assistant",
+							"content": [
+								{
+									"type": "output_text",
+									"text": "[mock] Hello from the model mock.",
+									"annotations": [],
+									"logprobs": []
+								}
+							]
+						}
+					],
+					"parallel_tool_calls": true,
+					"previous_response_id": null,
+					"reasoning": {
+						"effort": null,
+						"summary": null
+					},
+					"store": false,
+					"temperature": 1,
+					"text": {
+						"format": {
+							"type": "text"
+						}
+					},
+					"tool_choice": "auto",
+					"tools": [],
+					"top_p": 1,
+					"truncation": "disabled",
+					"usage": {
+						"input_tokens": 0,
+						"output_tokens": 0,
+						"output_tokens_details": {
+							"reasoning_tokens": 0
+						},
+						"total_tokens": 0,
+						"input_tokens_details": {
+							"cached_tokens": 0
+						}
+					},
+					"user": null,
+					"metadata": {}
+				},
+				"sequence_number": 8
+			}
+		]
+	}
+}

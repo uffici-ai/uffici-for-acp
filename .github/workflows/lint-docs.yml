@@ -1,0 +1,28 @@
+# Markdown lint and spelling for this project's documentation, against its own
+# committed `.markdownlint-cli2.jsonc` and `cspell.json`. The tools are installed
+# by exact version; a bump is a reviewed change, never a floating range.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Markdown and spelling
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Markdown lint
+        run: npx --yes markdownlint-cli2@0.24.2 "**/*.md"
+      - name: Spelling
+        run: npx --yes cspell@10.6.0 --no-progress --config cspell.json "**/*.md"

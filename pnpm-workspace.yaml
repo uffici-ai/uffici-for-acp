@@ -1,0 +1,23 @@
+# This project's own pnpm workspace: the core and one package per harness, each
+# a build unit, never published. Every pnpm setting the project uses lives here.
+packages:
+  - packages/*
+
+# Exact versions only: a dependency moves by a reviewed change to this project,
+# never by a range resolving to something newer.
+savePrefix: ""
+
+# esbuild ships its binary as a per-platform optional dependency, so its install
+# script has nothing to do.
+allowBuilds:
+  esbuild: false
+
+# A dependency resolves only from this workspace's own lockfile, and a script
+# refuses to run while the installed tree disagrees with it.
+verifyDepsBeforeRun: error
+
+# The Codex adapter (a development dependency of packages/codex, #3289) asks for
+# its protocol library by a range; it runs the copy bundled into its own file,
+# and the one it resolves is held at the version this project pins (2.12.0).
+overrides:
+  "@agentclientprotocol/sdk": 2.12.0

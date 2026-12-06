@@ -1,0 +1,236 @@
+{
+	"reference": "https://developers.openai.com/api/reference/resources/responses/streaming-events (the custom tool call's events) and https://developers.openai.com/api/reference/resources/responses/methods/create (the custom tool call item); read 2026-12-05",
+	"request": {
+		"path": "/v1/responses",
+		"body": {
+			"model": "gpt-6.2-sol",
+			"stream": true,
+			"input": [
+				{
+					"type": "additional_tools",
+					"role": "developer",
+					"tools": [
+						{
+							"type": "namespace",
+							"name": "functions",
+							"description": "",
+							"tools": [
+								{
+									"type": "custom",
+									"name": "exec",
+									"description": "Run JavaScript.\n\n### `apply_patch`\nEdits files.\n\n### `exec_command`\nRuns a command.\n",
+									"format": {
+										"type": "grammar",
+										"syntax": "lark",
+										"definition": "start: SOURCE"
+									}
+								},
+								{
+									"type": "function",
+									"name": "request_user_input",
+									"description": "Ask.",
+									"parameters": {
+										"type": "object",
+										"properties": {},
+										"required": []
+									}
+								}
+							]
+						}
+					]
+				},
+				{
+					"type": "message",
+					"role": "user",
+					"content": [
+						{
+							"type": "input_text",
+							"text": "[run-a-command]"
+						}
+					]
+				}
+			]
+		}
+	},
+	"expect": {
+		"status": 200,
+		"headers": {
+			"content-type": "text/event-stream"
+		},
+		"events": [
+			{
+				"type": "response.created",
+				"response": {
+					"id": "resp_mock_1",
+					"object": "response",
+					"created_at": 1764892800,
+					"status": "in_progress",
+					"completed_at": null,
+					"error": null,
+					"incomplete_details": null,
+					"instructions": null,
+					"max_output_tokens": null,
+					"model": "gpt-6.2-sol",
+					"output": [],
+					"parallel_tool_calls": true,
+					"previous_response_id": null,
+					"reasoning": {
+						"effort": null,
+						"summary": null
+					},
+					"store": false,
+					"temperature": 1,
+					"text": {
+						"format": {
+							"type": "text"
+						}
+					},
+					"tool_choice": "auto",
+					"tools": [],
+					"top_p": 1,
+					"truncation": "disabled",
+					"usage": null,
+					"user": null,
+					"metadata": {}
+				},
+				"sequence_number": 0
+			},
+			{
+				"type": "response.in_progress",
+				"response": {
+					"id": "resp_mock_1",
+					"object": "response",
+					"created_at": 1764892800,
+					"status": "in_progress",
+					"completed_at": null,
+					"error": null,
+					"incomplete_details": null,
+					"instructions": null,
+					"max_output_tokens": null,
+					"model": "gpt-6.2-sol",
+					"output": [],
+					"parallel_tool_calls": true,
+					"previous_response_id": null,
+					"reasoning": {
+						"effort": null,
+						"summary": null
+					},
+					"store": false,
+					"temperature": 1,
+					"text": {
+						"format": {
+							"type": "text"
+						}
+					},
+					"tool_choice": "auto",
+					"tools": [],
+					"top_p": 1,
+					"truncation": "disabled",
+					"usage": null,
+					"user": null,
+					"metadata": {}
+				},
+				"sequence_number": 1
+			},
+			{
+				"type": "response.output_item.added",
+				"output_index": 0,
+				"item": {
+					"id": "ctc_mock_2",
+					"type": "custom_tool_call",
+					"status": "in_progress",
+					"call_id": "call_mock_3",
+					"name": "exec",
+					"namespace": "functions",
+					"input": ""
+				},
+				"sequence_number": 2
+			},
+			{
+				"type": "response.custom_tool_call_input.delta",
+				"item_id": "ctc_mock_2",
+				"output_index": 0,
+				"delta": "const result = await tools.exec_command({\"cmd\":\"printf '[command-canary]\\\\n'\"});\ntext(result.output);\n",
+				"sequence_number": 3
+			},
+			{
+				"type": "response.custom_tool_call_input.done",
+				"item_id": "ctc_mock_2",
+				"output_index": 0,
+				"input": "const result = await tools.exec_command({\"cmd\":\"printf '[command-canary]\\\\n'\"});\ntext(result.output);\n",
+				"sequence_number": 4
+			},
+			{
+				"type": "response.output_item.done",
+				"output_index": 0,
+				"item": {
+					"id": "ctc_mock_2",
+					"type": "custom_tool_call",
+					"status": "completed",
+					"call_id": "call_mock_3",
+					"name": "exec",
+					"namespace": "functions",
+					"input": "const result = await tools.exec_command({\"cmd\":\"printf '[command-canary]\\\\n'\"});\ntext(result.output);\n"
+				},
+				"sequence_number": 5
+			},
+			{
+				"type": "response.completed",
+				"response": {
+					"id": "resp_mock_1",
+					"object": "response",
+					"created_at": 1764892800,
+					"status": "completed",
+					"completed_at": 1764892800,
+					"error": null,
+					"incomplete_details": null,
+					"instructions": null,
+					"max_output_tokens": null,
+					"model": "gpt-6.2-sol",
+					"output": [
+						{
+							"id": "ctc_mock_2",
+							"type": "custom_tool_call",
+							"status": "completed",
+							"call_id": "call_mock_3",
+							"name": "exec",
+							"namespace": "functions",
+							"input": "const result = await tools.exec_command({\"cmd\":\"printf '[command-canary]\\\\n'\"});\ntext(result.output);\n"
+						}
+					],
+					"parallel_tool_calls": true,
+					"previous_response_id": null,
+					"reasoning": {
+						"effort": null,
+						"summary": null
+					},
+					"store": false,
+					"temperature": 1,
+					"text": {
+						"format": {
+							"type": "text"
+						}
+					},
+					"tool_choice": "auto",
+					"tools": [],
+					"top_p": 1,
+					"truncation": "disabled",
+					"usage": {
+						"input_tokens": 0,
+						"output_tokens": 0,
+						"output_tokens_details": {
+							"reasoning_tokens": 0
+						},
+						"total_tokens": 0,
+						"input_tokens_details": {
+							"cached_tokens": 0
+						}
+					},
+					"user": null,
+					"metadata": {}
+				},
+				"sequence_number": 6
+			}
+		]
+	}
+}

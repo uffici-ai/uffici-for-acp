@@ -1,0 +1,28 @@
+# The end-to-end check against a RELEASED Uffici companion: the gate on a release.
+# It is not written yet, so `dev/e2e.ts` fails rather than pass without checking.
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  conversation:
+    name: First conversation against the released companion
+    # Only where the companion's release is readable without a credential: this
+    # workflow takes no secret, by design.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The first conversation
+        run: node dev/e2e.ts

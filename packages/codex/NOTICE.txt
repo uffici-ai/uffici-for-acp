@@ -1,0 +1,6 @@
+Nobody uses this instance for their own work. It answers for this agent only.
+Uffici overwrites its settings every time it starts.
+Its own memory is off. What the agent remembers is kept in Uffici.
+Its sessions and working folders are removed from the machine when their conversation is deleted for good.
+What it uses is billed to the account signed in on that machine.
+It cannot be pointed at a person's own installation.
