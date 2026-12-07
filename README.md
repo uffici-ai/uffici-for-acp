@@ -42,13 +42,14 @@ it in with. Uffici never reads, holds or passes that sign-in.
 
 Not yet:
 
-- **Settings from the portal.** The agent's harness settings can be saved on its page,
-  but the instance does not apply them yet: it runs the defaults.
+- **Settings from the portal.** There is no screen to change an agent's harness
+  settings yet, and the instance runs the defaults.
 - **Approvals.** Nothing asks a person before a command runs; a command that needs more
   than its confinement is refused.
 - **Memory and files.** The plugin's own memory and file tools answer that they are
   not available yet.
-- **Removing a deleted conversation's local session.** The instance keeps it.
+- **Removing a deleted conversation's local session.** Its session and working folder
+  stay on the machine, in the companion's folder, until a person deletes them.
 - **Signing in through `uffici sign-in`.** You sign the instance in with Codex's own
   command, run against the instance's home.
 
