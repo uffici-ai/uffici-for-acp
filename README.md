@@ -55,12 +55,39 @@ Not yet:
 
 ## Requirements
 
-- macOS on Apple silicon, or Ubuntu 24.04 on amd64. On Ubuntu, the sandbox needs
-  `dev/prepare-linux-sandbox.sh` run once as root.
-- Node.js 24 or later, and npm 11 or later.
+- macOS on Apple silicon, or Ubuntu 24.04 on amd64. Linux on arm64 is not supported
+  yet, because it has not been validated. On Ubuntu,
+  [prepare the sandbox](#prepare-the-sandbox-on-ubuntu) once before you install.
+- Node.js 24 or later, and npm 11 or later, which comes with it. If you do not have
+  them, install Node.js the way you prefer: <https://nodejs.org/en/download>.
 - A direct connection to the public package registry, `registry.npmjs.org`: the
   install uses no proxy and no custom certificate.
 - The Uffici companion, which installs this plugin.
+
+### Prepare the sandbox on Ubuntu
+
+On Ubuntu 24.04 the sandbox that confines the agent's commands cannot start until
+[dev/prepare-linux-sandbox.sh](dev/prepare-linux-sandbox.sh) has been run once as root.
+It installs the `bubblewrap` package if it is missing, and writes and loads the AppArmor
+profile `/etc/apparmor.d/bwrap`, which lets `/usr/bin/bwrap` create user namespaces.
+Running it again changes nothing.
+
+Download it to a file, read it if you like, and run it:
+
+```sh
+curl -fsSL -o prepare-linux-sandbox.sh https://raw.githubusercontent.com/uffici-ai/uffici-for-acp/main/dev/prepare-linux-sandbox.sh
+sudo sh prepare-linux-sandbox.sh
+```
+
+Then confirm as yourself, without `sudo`. This changes nothing, and prints `can start`
+or what is missing:
+
+```sh
+sh prepare-linux-sandbox.sh --check
+```
+
+In a container, the sandbox starts only when the container was started with both
+`--security-opt seccomp=unconfined` and `--security-opt apparmor=unconfined`.
 
 ## Install
 
