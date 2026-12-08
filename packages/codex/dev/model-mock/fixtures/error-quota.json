@@ -1,0 +1,37 @@
+{
+	"reference": "https://developers.openai.com/api/docs/guides/rate-limits and https://developers.openai.com/api/docs/guides/error-codes (429 rate limit, Retry-After); read 2026-12-05",
+	"request": {
+		"path": "/v1/responses",
+		"body": {
+			"model": "gpt-6.2-sol",
+			"stream": true,
+			"input": [
+				{
+					"type": "message",
+					"role": "user",
+					"content": [
+						{
+							"type": "input_text",
+							"text": "[quota-failure:q1]"
+						}
+					]
+				}
+			]
+		}
+	},
+	"expect": {
+		"status": 429,
+		"headers": {
+			"content-type": "application/json",
+			"retry-after": "1"
+		},
+		"body": {
+			"error": {
+				"message": "The model mock served a failure. [error-canary]",
+				"type": "rate_limit_error",
+				"param": null,
+				"code": "rate_limit_exceeded"
+			}
+		}
+	}
+}

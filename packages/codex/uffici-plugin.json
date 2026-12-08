@@ -1,0 +1,131 @@
+{
+	"manifestVersion": 2,
+	"harness": "codex",
+	"name": "uffici-for-acp",
+	"version": "0.0.0",
+	"confinesCommands": true,
+	"requires": [
+		{
+			"tool": "node",
+			"minVersion": "24.0.0",
+			"versionArgv": ["--version"]
+		},
+		{
+			"tool": "npm",
+			"minVersion": "11.0.0",
+			"versionArgv": ["--version"]
+		}
+	],
+	"preflight": {
+		"command": ["node", "${pluginDir}/preflight.js"],
+		"failures": {
+			"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, the preparation script in the setup guide does both, as root), then run setup again.",
+			"24": "This machine has a managed policy for the coding agent this Uffici agent uses, which overrides the settings it needs. It cannot run here."
+		}
+	},
+	"install": [
+		{
+			"command": ["node", "${pluginDir}/install.js", "${instanceHome}", "${dataDir}"],
+			"failures": {
+				"20": "The install from the public package registry failed. Check this machine can reach registry.npmjs.org, then run setup again."
+			}
+		},
+		{
+			"command": ["node", "${pluginDir}/sandbox-check.js", "${instanceHome}", "${dataDir}"],
+			"failures": {
+				"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, the preparation script in the setup guide does both, as root), then run setup again.",
+				"22": "The sandbox started but did not confine a command. This system is not supported."
+			}
+		}
+	],
+	"refuseHomeUnder": {
+		"linux": ["/etc", "/usr", "/tmp"],
+		"darwin": [
+			"/etc",
+			"/private/etc",
+			"/Library/Preferences",
+			"/System/Library/OpenSSL",
+			"/Library/Developer/CommandLineTools",
+			"/usr",
+			"/tmp",
+			"/private/tmp"
+		]
+	},
+	"run": {
+		"command": ["node", "${pluginDir}/index.js"],
+		"env": {},
+		"passEnv": ["USER", "LANG"]
+	},
+	"notice": "NOTICE.txt",
+	"instanceHome": "instances/codex",
+	"settings": [
+		{
+			"key": "model",
+			"type": "enum",
+			"values": [
+				"gpt-6.2-sol",
+				"gpt-6.2-astra",
+				"gpt-6.1-terra",
+				"gpt-6.1-sol",
+				"gpt-6-astra",
+				"gpt-6-sol",
+				"gpt-6-luna",
+				"gpt-5.6-sol",
+				"gpt-5.6-terra",
+				"gpt-5.6-luna",
+				"gpt-5.5"
+			],
+			"default": "gpt-6.2-sol",
+			"group": "general",
+			"restart": true
+		},
+		{
+			"key": "reasoningEffort",
+			"type": "enum",
+			"values": ["low", "medium", "high", "xhigh", "max", "ultra"],
+			"default": "low",
+			"group": "general",
+			"restart": true
+		},
+		{
+			"key": "tools.webSearch",
+			"type": "enum",
+			"values": ["uffici", "codex", "none"],
+			"default": "uffici",
+			"group": "general",
+			"restart": true
+		},
+		{
+			"key": "sandbox.network",
+			"type": "enum",
+			"values": ["off", "on"],
+			"default": "off",
+			"group": "advanced",
+			"restart": true
+		},
+		{
+			"key": "sandbox.extraReadFolders",
+			"type": "pathList",
+			"maxItems": 8,
+			"default": [],
+			"group": "advanced",
+			"restart": true
+		},
+		{
+			"key": "sandbox.extraWriteFolders",
+			"type": "pathList",
+			"maxItems": 8,
+			"default": [],
+			"group": "advanced",
+			"restart": true
+		},
+		{
+			"key": "approvals",
+			"type": "enum",
+			"values": ["never"],
+			"default": "never",
+			"group": "advanced",
+			"restart": true
+		}
+	]
+}

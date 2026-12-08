@@ -1,0 +1,36 @@
+{
+	"reference": "https://developers.openai.com/api/docs/guides/rate-limits and https://developers.openai.com/api/docs/guides/error-codes (404 model_not_found); read 2026-12-05",
+	"request": {
+		"path": "/v1/responses",
+		"body": {
+			"model": "gpt-6.2-sol",
+			"stream": true,
+			"input": [
+				{
+					"type": "message",
+					"role": "user",
+					"content": [
+						{
+							"type": "input_text",
+							"text": "[unknown-model:m1]"
+						}
+					]
+				}
+			]
+		}
+	},
+	"expect": {
+		"status": 404,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"message": "The model mock served a failure. [error-canary]",
+				"type": "invalid_request_error",
+				"param": null,
+				"code": "model_not_found"
+			}
+		}
+	}
+}

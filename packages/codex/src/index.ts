@@ -1,0 +1,195 @@
+/**
+ * The Codex harness package: what the core needs to know about Codex, and nothing
+ * the core does itself.
+ *
+ * A member not written yet throws until the change that implements it lands; a type
+ * test holds this object to the interface's exact member list, so a member cannot be
+ * dropped or invented here.
+ */
+
+import {
+	type ConversationRef,
+	type DoctorLine,
+	type Elicitation,
+	type HarnessPackage,
+	type HarnessSession,
+	type Instance,
+	InstanceNotReady,
+	type LogEntry,
+	type MachineFacts,
+	NotImplemented,
+	type PermissionRequest,
+	type Settings,
+	type TurnOutcome,
+} from "@uffici-for-acp/core";
+
+import { createActivityReader } from "./activity.ts";
+import {
+	type CodexSettings,
+	codexSettings,
+	DEFAULT_MODEL_ID,
+	DEFAULT_REASONING_EFFORT,
+	DEFAULT_SETTINGS,
+	withheldFor,
+} from "./config.ts";
+import { classifyFailure } from "./failures.ts";
+import { prepareFolder, RESERVED_FOLDER_NAMES } from "./folder.ts";
+import { buildLimitsHint } from "./hint.ts";
+import {
+	detectDrift,
+	disableOwnMemory,
+	type HomeOptions,
+	homePaths,
+	layoutHome,
+	recordRunningDrift,
+	start,
+} from "./home.ts";
+import { modeConfirmed } from "./mode.ts";
+import { contextWindowFor } from "./model.ts";
+import {
+	installedVersion,
+	lockedVersions,
+	PROGRAM_PACKAGE,
+	pluginDirectory,
+	programPath,
+} from "./program.ts";
+import { answerUnexpectedRequest, classifyPermissionRequest } from "./requests.ts";
+import { sandboxCheck } from "./sandbox-check.ts";
+import { sessionOptions } from "./session-options.ts";
+import { setSessionTitle } from "./title.ts";
+
+/** The harness kind: the manifest's `harness` and the hello's. */
+export const CODEX_KIND = "codex";
+
+/** The package's own doctor lines, in the order they print. */
+export const CODEX_DOCTOR_LINES: readonly DoctorLine[] = [];
+
+/** #3388 requirement 16: one turn's fixed limit, never a setting. */
+export const TURN_LIMIT_MS = 300_000;
+
+/** #3387 requirement 12: the adapter's account notifications, dropped unread. */
+export const IGNORED_NOTIFICATIONS = ["_auth/status_update", "auth/status_update"] as const;
+
+/** #3388 requirement 11: a first block starting with it is run by the adapter. */
+export const RESERVED_PROMPT_PREFIXES = ["/"] as const;
+
+/** Requirement 17: one adapter and one Codex process serve every conversation. */
+export const MAX_OPEN_SESSIONS = 32;
+
+function notYet(member: string): never {
+	throw new NotImplemented(member);
+}
+
+/** The package for a plugin directory and an environment: the bundle's own, or a test's. */
+export function createCodexPackage(options: HomeOptions) {
+	/** The settings the last start was passed: what is in force. */
+	let inForce: CodexSettings = DEFAULT_SETTINGS;
+	/** The instance the last start served, for drift raised while running. */
+	let served: Instance | undefined;
+
+	return {
+		kind: CODEX_KIND,
+		start: async (
+			instance: Instance,
+			env: Readonly<Record<string, string>>,
+			settings: Settings,
+		) => {
+			const command = await start(instance, env, settings, options);
+			inForce = codexSettings(settings);
+			served = instance;
+			return command;
+		},
+		clearInstance: () => notYet("clearInstance"),
+		layoutHome: async (instance: Instance) => layoutHome(instance, options),
+		disableOwnMemory: async (instance: Instance) => {
+			disableOwnMemory(instance);
+		},
+		versions: async (_instance: Instance) => {
+			const locked = lockedVersions(options.pluginDir);
+			return {
+				harness: installedVersion(options.pluginDir, PROGRAM_PACKAGE) ?? locked.program,
+				adapter: locked.adapter,
+				lockedHarness: locked.program,
+			};
+		},
+		detectDrift: async (instance: Instance) => detectDrift(instance, options),
+		doctorChecks: () => notYet("doctorChecks"),
+		sandboxCheck: async (instance: Instance) => {
+			const paths = homePaths(instance);
+			return sandboxCheck({
+				program: programPath(options.pluginDir, options.system, options.arch),
+				instanceHome: instance.home,
+				codexHome: paths.codexHome,
+				osHome: paths.osHome,
+				dataDir: instance.dataDir,
+				path: options.env?.PATH,
+			});
+		},
+		maxOpenSessions: MAX_OPEN_SESSIONS,
+		sessionOptions: (conversation: ConversationRef, machine: MachineFacts) =>
+			sessionOptions(conversation, machine),
+		confirmMode: async (session: HarnessSession) => {
+			const confirmed = modeConfirmed(session.modeState);
+			if (!confirmed && served !== undefined) recordRunningDrift(served.dataDir, "mode");
+			return { confirmed };
+		},
+		reservedFolderNames: RESERVED_FOLDER_NAMES,
+		prepareFolder: async (folder: string) => {
+			const answer = await prepareFolder(folder);
+			if (answer.removed > 0 && served !== undefined) {
+				recordRunningDrift(served.dataDir, "folder_reserved");
+			}
+			return answer;
+		},
+		// The adapter's two account notifications, dropped unread (#3387 requirement 12).
+		ignoredNotifications: IGNORED_NOTIFICATIONS,
+		applySettings: () => notYet("applySettings"),
+		settingsInForce: () => notYet("settingsInForce"),
+		// #3431 requirement 12 reduced: no extra folder is in force before settings reach the machine.
+		checkBeforePrompt: async (_instance: Instance) => ({ restart: false }),
+		// #3431 requirement 13 reduced: a session runs on the defaults, which are this
+		// package's; settings that name another model or effort are refused until #3431.
+		alignSession: async (_session: HarnessSession) => {
+			if (
+				inForce.model !== DEFAULT_MODEL_ID ||
+				inForce.reasoningEffort !== DEFAULT_REASONING_EFFORT
+			) {
+				throw new InstanceNotReady(
+					"drift",
+					"a model or effort other than the default is not applied yet",
+				);
+			}
+		},
+		withheldPlatformTools: (_instance: Instance) => withheldFor(inForce),
+		turnLimitMs: () => TURN_LIMIT_MS,
+		// #3387 requirement 10 reduced: the package never claims a sign-in it has not
+		// seen; a turn refused "auth required" closes as `not_signed_in` (classifyFailure).
+		signInState: async (_instance: Instance) => "unknown" as const,
+		contextWindowTokens: async (_instance: Instance) => contextWindowFor(inForce),
+		beforeFirstPrompt: async (session: HarnessSession) => setSessionTitle(session),
+		removeSession: () => notYet("removeSession"),
+		// #3388 requirement 5 is owed: the core's cancel ends the turn; the session stays open.
+		stopTurn: async (_session: HarnessSession) => {},
+		classifyPermissionRequest: (request: PermissionRequest) => classifyPermissionRequest(request),
+		answerUnexpectedRequest: (request: PermissionRequest) => {
+			if (served !== undefined) recordRunningDrift(served.dataDir, "permission_request");
+			return answerUnexpectedRequest(request);
+		},
+		classifyFailure: (turn: TurnOutcome) => classifyFailure(turn),
+		activityKind: createActivityReader(),
+		get limitsHint(): string {
+			return buildLimitsHint(inForce);
+		},
+		reservedPromptPrefixes: RESERVED_PROMPT_PREFIXES,
+		// A question is #3262's: until it lands, no elicitation becomes one.
+		mapQuestion: (_elicitation: Elicitation) => undefined,
+		// #3421 owns the harness's own redaction; until it lands a line passes as the core redacted it.
+		logLineFilter: (entry: LogEntry) => entry,
+	} satisfies HarnessPackage;
+}
+
+/** The bundle's package: the plugin directory it runs from, the environment it was given. */
+export const codexPackage = createCodexPackage({
+	pluginDir: pluginDirectory(),
+	env: process.env,
+});

@@ -1,0 +1,8 @@
+{
+	"version": "0.2",
+	"language": "en",
+	"useGitignore": true,
+	"dictionaries": ["node", "typescript", "softwareTerms", "companies", "misc", "filetypes"],
+	"words": ["biome", "doorbell", "sigstore", "uffici", "vitest"],
+	"ignorePaths": [".git", "node_modules", "dist", "coverage", "pnpm-lock.yaml"]
+}

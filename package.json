@@ -1,0 +1,35 @@
+{
+	"name": "uffici-for-acp",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"description": "The Uffici plugin for agent harnesses that speak the Agent Client Protocol.",
+	"license": "Apache-2.0",
+	"packageManager": "pnpm@11.22.0+sha512.1ff870c4c6133dfd88fb2afc46dd13d47f09c9794b438c6fdb47ca98caf3bc16381ee0be93a091b8e3824cf01f889f46d7d9e20910fb0be1ab0fb5baa80dd621",
+	"engines": {
+		"node": ">=24"
+	},
+	"scripts": {
+		"check": "pnpm run typecheck && pnpm run lint && pnpm run build && pnpm run test",
+		"typecheck": "tsc --noEmit -p tsconfig.json",
+		"lint": "biome check .",
+		"build": "node dev/build.ts",
+		"test": "vitest run --coverage",
+		"mock": "pnpm --filter @uffici-for-acp/codex run mock",
+		"mock:smoke": "pnpm --filter @uffici-for-acp/codex run mock:smoke",
+		"probe": "node packages/codex/dev/contract.ts",
+		"probe:fixture": "node packages/codex/dev/contract.ts --fixture && vitest run --config packages/codex/dev/probe/vitest.probe.config.ts",
+		"lock:codex": "cd packages/codex/install && npm install --package-lock-only --ignore-scripts --userconfig ./npmrc --globalconfig /dev/null --registry=https://registry.npmjs.org/ --no-audit --no-fund"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.9",
+		"@types/node": "24.13.3",
+		"@types/ws": "8.18.2",
+		"@vitest/coverage-v8": "5.1.2",
+		"ajv": "8.20.0",
+		"ajv-formats": "3.0.1",
+		"esbuild": "0.28.2",
+		"typescript": "7.0.2",
+		"vitest": "5.1.2"
+	}
+}

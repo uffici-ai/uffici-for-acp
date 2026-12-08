@@ -1,0 +1,139 @@
+{
+	"reference": "https://developers.openai.com/api/reference/resources/responses/streaming-events (the text answer's events, cut after its first delta); read 2026-12-05",
+	"request": {
+		"path": "/v1/responses",
+		"body": {
+			"model": "gpt-6.2-sol",
+			"stream": true,
+			"input": [
+				{
+					"type": "message",
+					"role": "user",
+					"content": [
+						{
+							"type": "input_text",
+							"text": "[cut-stream:c1]"
+						}
+					]
+				}
+			]
+		}
+	},
+	"expect": {
+		"status": 200,
+		"headers": {
+			"content-type": "text/event-stream"
+		},
+		"events": [
+			{
+				"type": "response.created",
+				"response": {
+					"id": "resp_mock_1",
+					"object": "response",
+					"created_at": 1764892800,
+					"status": "in_progress",
+					"completed_at": null,
+					"error": null,
+					"incomplete_details": null,
+					"instructions": null,
+					"max_output_tokens": null,
+					"model": "gpt-6.2-sol",
+					"output": [],
+					"parallel_tool_calls": true,
+					"previous_response_id": null,
+					"reasoning": {
+						"effort": null,
+						"summary": null
+					},
+					"store": false,
+					"temperature": 1,
+					"text": {
+						"format": {
+							"type": "text"
+						}
+					},
+					"tool_choice": "auto",
+					"tools": [],
+					"top_p": 1,
+					"truncation": "disabled",
+					"usage": null,
+					"user": null,
+					"metadata": {}
+				},
+				"sequence_number": 0
+			},
+			{
+				"type": "response.in_progress",
+				"response": {
+					"id": "resp_mock_1",
+					"object": "response",
+					"created_at": 1764892800,
+					"status": "in_progress",
+					"completed_at": null,
+					"error": null,
+					"incomplete_details": null,
+					"instructions": null,
+					"max_output_tokens": null,
+					"model": "gpt-6.2-sol",
+					"output": [],
+					"parallel_tool_calls": true,
+					"previous_response_id": null,
+					"reasoning": {
+						"effort": null,
+						"summary": null
+					},
+					"store": false,
+					"temperature": 1,
+					"text": {
+						"format": {
+							"type": "text"
+						}
+					},
+					"tool_choice": "auto",
+					"tools": [],
+					"top_p": 1,
+					"truncation": "disabled",
+					"usage": null,
+					"user": null,
+					"metadata": {}
+				},
+				"sequence_number": 1
+			},
+			{
+				"type": "response.output_item.added",
+				"output_index": 0,
+				"item": {
+					"id": "msg_mock_2",
+					"type": "message",
+					"status": "in_progress",
+					"role": "assistant",
+					"content": []
+				},
+				"sequence_number": 2
+			},
+			{
+				"type": "response.content_part.added",
+				"item_id": "msg_mock_2",
+				"output_index": 0,
+				"content_index": 0,
+				"part": {
+					"type": "output_text",
+					"text": "",
+					"annotations": [],
+					"logprobs": []
+				},
+				"sequence_number": 3
+			},
+			{
+				"type": "response.output_text.delta",
+				"item_id": "msg_mock_2",
+				"output_index": 0,
+				"content_index": 0,
+				"delta": "[mock] [error-canary]",
+				"sequence_number": 4,
+				"logprobs": []
+			}
+		],
+		"cut": true
+	}
+}

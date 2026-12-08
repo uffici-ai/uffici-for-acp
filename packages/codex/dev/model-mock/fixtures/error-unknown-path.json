@@ -1,0 +1,36 @@
+{
+	"reference": "https://developers.openai.com/api/docs/guides/error-codes (404, the error envelope); read 2026-12-05",
+	"request": {
+		"path": "/v1/models",
+		"body": {
+			"model": "gpt-6.2-sol",
+			"stream": true,
+			"input": [
+				{
+					"type": "message",
+					"role": "user",
+					"content": [
+						{
+							"type": "input_text",
+							"text": "Hello"
+						}
+					]
+				}
+			]
+		}
+	},
+	"expect": {
+		"status": 404,
+		"headers": {
+			"content-type": "application/json"
+		},
+		"body": {
+			"error": {
+				"message": "The model mock does not implement this path. [error-canary]",
+				"type": "invalid_request_error",
+				"param": null,
+				"code": null
+			}
+		}
+	}
+}

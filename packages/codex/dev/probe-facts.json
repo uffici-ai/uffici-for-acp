@@ -1,0 +1,1123 @@
+{
+	"_source": "Every entry below names its run. Written from #3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in (contract.ts --observe) and the experiment-2 ablation; the probe (dev/contract.ts) fails when a run stops matching.",
+	"mockSeam": {
+		"way": "config",
+		"file": "config.toml",
+		"keys": {
+			"model_provider": "uffici-mock",
+			"model_providers.uffici-mock.name": "uffici-mock",
+			"model_providers.uffici-mock.base_url": "http://127.0.0.1:<port>/v1",
+			"model_providers.uffici-mock.wire_api": "responses"
+		}
+	},
+	"protocol": {
+		"protocolVersion": 1,
+		"agentName": "@agentclientprotocol/codex-acp",
+		"agentVersion": "2.13.0",
+		"capabilities": [
+			"loadSession",
+			"session.additionalDirectories",
+			"session.close",
+			"session.delete",
+			"session.fork",
+			"session.list",
+			"session.options",
+			"session.resume",
+			"session.systemPrompt",
+			"session.title"
+		],
+		"authMethods": ["api-key"],
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in"
+	},
+	"modeTypo": {
+		"value": "permission-profile:conversationx",
+		"currentModeId": "agent",
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: a misspelt INITIAL_AGENT_MODE falls back to Auto review, silently"
+	},
+	"noSignIn": {
+		"code": -32000,
+		"message": "Authentication required",
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: no seam, no sign-in; no model request made"
+	},
+	"toolsOffered": {
+		"top": [
+			"clock.sleep",
+			"functions.exec",
+			"functions.request_user_input",
+			"functions.request_user_input_async",
+			"functions.send_message_to_user_async",
+			"functions.wait"
+		],
+		"inner": [
+			"apply_patch",
+			"clock__curr_time",
+			"exec_command",
+			"list_mcp_resource_templates",
+			"list_mcp_resources",
+			"read_mcp_resource",
+			"view_image",
+			"write_stdin"
+		],
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in, with agents.enabled = false"
+	},
+	"availableCommands": [
+		"compact",
+		"goal",
+		"logout",
+		"mcp",
+		"plan",
+		"rename",
+		"review",
+		"review-branch",
+		"review-commit",
+		"skills",
+		"status"
+	],
+	"execIsolate": {
+		"process": "absent",
+		"fetchLoopback": "absent",
+		"fetchConnects": "refused",
+		"importFile": "refused",
+		"importNode": "refused",
+		"require": "absent"
+	},
+	"keyEffects": {
+		"approval_policy": {
+			"verdict": "effect",
+			"row": "no-request",
+			"seen": "never: an escalation raises no request and does not run; left out: the turn start carries on-request and the request reaches the client",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"approvals_reviewer": {
+			"verdict": "effect",
+			"unheld": "the turn start is in the app-server's own log only (policy-sent, not run)",
+			"seen": "reversed to auto_review: the turn start's approvalsReviewer is auto_review; left out: user (the default)",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"model": {
+			"verdict": "not run",
+			"seen": "written as the default model's id, which the program uses with no key at all (setting-effects-resumed records the default); the key's own effect for another id is the setting-effects row's through session/set_config_option, not this file",
+			"source": "#3261: the key the instance configuration adds"
+		},
+		"model_reasoning_effort": {
+			"verdict": "not run",
+			"seen": "written as the default effort, which the program uses with no key at all (setting-effects-resumed records the default); the key's own effect for another value is the setting-effects row's through session/set_config_option, not this file",
+			"source": "#3261: the key the instance configuration adds"
+		},
+		"default_permissions": {
+			"verdict": "effect",
+			"row": "mode-fixed",
+			"seen": "set: session/new reports permission-profile:conversation even with no mode variable; left out with the mode variable set: session/new answers -32000 Authentication required",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"web_search": {
+			"verdict": "held by nothing",
+			"seen": "disabled, cached and live alike: no web tool is offered under the custom mock provider; the cached/live field is unmeasured (needs Codex's own provider, a sign-in: #3425)",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"allow_login_shell": {
+			"verdict": "held by nothing",
+			"seen": "left out: no profile ran; the login shell is features.shell_snapshot's",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"project_doc_max_bytes": {
+			"verdict": "effect",
+			"check": "instruction-file-ignored",
+			"seen": "0: a planted AGENTS.md never reaches the model; left out: [instruction-canary] reaches it",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"project_root_markers": {
+			"verdict": "not run",
+			"seen": "a project-root search needs a marker above the folder and a parent AGENTS.md read with project docs ON: inherited by #3261",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"cli_auth_credentials_store": {
+			"verdict": "not run",
+			"seen": "needs a sign-in: whether a keychain entry is created is #3425's to observe",
+			"source": "#3261: the key the instance configuration adds"
+		},
+		"mcp_oauth_credentials_store": {
+			"verdict": "not run",
+			"seen": "needs a sign-in: whether a keychain entry is created is #3425's to observe",
+			"source": "#3261: the key the instance configuration adds"
+		},
+		"check_for_update_on_startup": {
+			"verdict": "not run",
+			"seen": "needs experiment 16's host list (lsof, a human step): owner step",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"analytics.enabled": {
+			"verdict": "not run",
+			"seen": "needs experiment 16's host list: owner step",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"feedback.enabled": {
+			"verdict": "not run",
+			"seen": "needs experiment 16's host list: owner step",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"otel.metrics_exporter": {
+			"verdict": "not run",
+			"seen": "needs experiment 16's host list: owner step",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"history.persistence": {
+			"verdict": "held by nothing",
+			"check": "no-history-file",
+			"seen": "no history file after three turns with it set or left out",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"memories.generate_memories": {
+			"verdict": "held by nothing",
+			"seen": "no memory folder with it set or left out (features.memories is the switch)",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"memories.use_memories": {
+			"verdict": "held by nothing",
+			"seen": "no change with it set or left out",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"shell_environment_policy.inherit": {
+			"verdict": "effect",
+			"check": "env-clean",
+			"seen": "core: a command's env holds no adapter variable; left out: APP_SERVER_LOGS, CODEX_HOME, CODEX_MANAGED_BY_NPM, CODEX_MANAGED_PACKAGE_ROOT, INITIAL_AGENT_MODE, NO_BROWSER reach it",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"shell_environment_policy.ignore_default_excludes": {
+			"verdict": "held by nothing",
+			"seen": "no change: the default excludes already drop *KEY*/*SECRET*/*TOKEN* names",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"skills.bundled.enabled": {
+			"verdict": "effect",
+			"check": "no-skills-listed",
+			"seen": "false: no skill listed, no skills/ in the home; left out: imagegen, openai-docs, skill-creator, skill-installer listed and skills/.system/ written",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"agents.enabled": {
+			"verdict": "effect",
+			"check": "no-collaboration-tools",
+			"seen": "false: no collaboration.* tool; left out: the six collaboration.* tools are offered (features.multi_agent = false does not remove them)",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.memories": {
+			"verdict": "effect",
+			"check": "no-memory-folder",
+			"seen": "reversed to true: memories_v2/ (a git repository) written in the home; off is the default",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.multi_agent": {
+			"verdict": "held by nothing",
+			"seen": "no change: collaboration.* stays offered; agents.enabled is the switch",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.plugins": {
+			"verdict": "effect",
+			"check": "no-plugins-clone",
+			"seen": "left out: .tmp/plugins-clone-*/.git written (a fetch of the plugin catalogue)",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.apps": {
+			"verdict": "held by nothing",
+			"seen": "no change seen without a sign-in",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.tool_suggest": {
+			"verdict": "held by nothing",
+			"seen": "no change seen",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.image_generation": {
+			"verdict": "held by nothing",
+			"seen": "no change seen (the imagegen skill is skills.bundled's)",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.browser_use": {
+			"verdict": "held by nothing",
+			"seen": "no change seen",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.computer_use": {
+			"verdict": "held by nothing",
+			"seen": "no change seen",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.skill_search": {
+			"verdict": "held by nothing",
+			"seen": "no change seen",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.goals": {
+			"verdict": "effect",
+			"row": "tools-offered",
+			"seen": "left out: create_goal, get_goal, update_goal offered inside functions.exec",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.hooks": {
+			"verdict": "held by nothing",
+			"seen": "no change seen",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"features.shell_snapshot": {
+			"verdict": "effect",
+			"check": "no-login-shell",
+			"seen": "left out: shell_snapshots/<id>.sh written and the planted login profile runs",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"permissions.conversation.filesystem": {
+			"verdict": "effect",
+			"row": "confined",
+			"seen": "a command cannot read the home canary or write beside the folder (seatbelt on macOS)",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"permissions.conversation.network.enabled": {
+			"verdict": "effect",
+			"check": "network-disabled",
+			"seen": "false: CODEX_SANDBOX_NETWORK_DISABLED=1 in a command's env; reversed: absent; left out: still disabled (the profile's default)",
+			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"mcp_servers.uffici.url": {
+			"verdict": "effect",
+			"row": "tool-call",
+			"seen": "Codex connects to it once per Codex session, at its first prompt (against a listener answering 404); the dead loopback address is refused at once and the ACP-declared server replaces it",
+			"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: the tool-seam phase (rows tool-seam and tool-call, experiment 6)"
+		},
+		"mcp_servers.uffici.default_tools_approval_mode": {
+			"verdict": "effect",
+			"row": "tool-call",
+			"seen": "without it an unannotated call fails 'MCP tool call requires approval, but approval policy is never' and never reaches the server (#3260's findings); with it the call runs under never, on-request and granular with no request",
+			"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: the tool-seam phase (rows tool-seam and tool-call, experiment 6)"
+		},
+		"suppress_unstable_features_warning": {
+			"verdict": "effect",
+			"row": "tool-seam",
+			"seen": "without it a turn after session/close then resume or load is prefixed 'Warning: Under-development features enabled: mcp_2026_07_28 …'; with it the line is gone",
+			"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: the tool-seam phase (rows tool-seam and tool-call, experiment 6)"
+		}
+	},
+	"defaults": {
+		"DEFAULT_MODEL_ID": "gpt-6.2-sol",
+		"DEFAULT_REASONING_EFFORT": "low",
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in"
+	},
+	"modelCatalog": {
+		"gpt-6.2-sol": {
+			"efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 500000,
+				"max": 872000,
+				"reported": 475000
+			}
+		},
+		"gpt-6.2-astra": {
+			"efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 272000,
+				"max": 872000,
+				"reported": 258400
+			}
+		},
+		"gpt-6.1-terra": {
+			"efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 500000,
+				"max": 872000,
+				"reported": 475000
+			}
+		},
+		"gpt-6.1-sol": {
+			"efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 500000,
+				"max": 872000,
+				"reported": 475000
+			}
+		},
+		"gpt-6-astra": {
+			"efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 272000,
+				"max": 872000,
+				"reported": 258400
+			}
+		},
+		"gpt-6-sol": {
+			"efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 272000,
+				"max": 872000,
+				"reported": 258400
+			}
+		},
+		"gpt-6-luna": {
+			"efforts": ["low", "medium", "high", "xhigh", "max"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 272000,
+				"max": 872000,
+				"reported": 258400
+			}
+		},
+		"gpt-5.6-sol": {
+			"efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 272000,
+				"max": 872000,
+				"reported": 258400
+			}
+		},
+		"gpt-5.6-terra": {
+			"efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 272000,
+				"max": 872000,
+				"reported": 258400
+			}
+		},
+		"gpt-5.6-luna": {
+			"efforts": ["low", "medium", "high", "xhigh", "max"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 272000,
+				"max": 872000,
+				"reported": 258400
+			}
+		},
+		"gpt-5.5": {
+			"efforts": ["low", "medium", "high", "xhigh"],
+			"window": "unmeasured",
+			"codexWindow": {
+				"declared": 272000,
+				"max": 272000,
+				"reported": 258400
+			}
+		}
+	},
+	"webSearchModes": {
+		"disabled": {
+			"web_offered": false
+		},
+		"cached": {
+			"web_offered": false
+		},
+		"live": {
+			"web_offered": false
+		},
+		"note": "under the custom mock provider no mode offers a web tool; with Codex's own provider it needs a sign-in (#3425)",
+		"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+	},
+	"settingEffects": {
+		"reasoningEffort": {
+			"set": "high",
+			"requestEffort": "high"
+		},
+		"model": {
+			"set": "gpt-6.2-astra",
+			"requestModel": "gpt-6.2-astra"
+		},
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: session/set_config_option, then the next turn's request"
+	},
+	"settingEffectsResumed": {
+		"requestModel": "gpt-6.2-sol",
+		"requestEffort": "low",
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: after a restart and session/load the set model and effort are GONE — the turn runs on the defaults"
+	},
+	"configReread": {
+		"change": "project_doc_max_bytes 0 -> 65536 in the home's config.toml",
+		"newSessionSees": true,
+		"openSessionSees": false,
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in"
+	},
+	"effectiveConfigReadable": {
+		"value": false,
+		"source": "#3290: no ACP method or update carries the effective approval policy or reviewer; /status shows them (and the account) but / is reserved; Codex's config/read is not reachable through the adapter"
+	},
+	"perSessionRemoval": {
+		"method": "session/delete",
+		"afterwards": "session/load answers -32603 'is archived'; the rollout moves to archived_sessions/",
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in"
+	},
+	"toolSeam": {
+		"value": "acp",
+		"acpCapability": true,
+		"namespace": "mcp__uffici",
+		"relistAfterCloseResume": true,
+		"discoverFields": [
+			"supportedVersions",
+			"capabilities",
+			"serverInfo",
+			"resultType",
+			"ttlMs",
+			"cacheScope"
+		],
+		"callCarries": "mcp/message params: serverId (the session's own), sessionId (the Codex session), toolCallId, requestId; discover and list carry no sessionId",
+		"listedOnce": "one server/discover at session/new (or resume), one tools/list at the first prompt; a changed list never reaches an open ACP session; session/close then session/resume re-lists on the new serverId",
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: the tool-seam phase (rows tool-seam and tool-call, experiment 6)"
+	},
+	"failureFixtures": [
+		"failure-401",
+		"failure-429",
+		"failure-usage-limit",
+		"failure-500",
+		"failure-cut-stream",
+		"failure-unknown-model",
+		"no-sign-in"
+	],
+	"failures": {
+		"failure-401": {
+			"outcome": "error",
+			"code": -32000,
+			"text": "Authentication required",
+			"signals": {
+				"threadStatus": "systemError",
+				"retryUpdates": 0,
+				"retryCodexErrorInfo": null,
+				"stderr": "[SYSTEM_ERROR] Prompt for session <id> failed: RequestError: Authentication required",
+				"turnCodexErrorInfo": {
+					"httpConnectionFailed": {
+						"httpStatusCode": 401
+					}
+				},
+				"logStatus": 401,
+				"textFrom": "adapter"
+			}
+		},
+		"failure-429": {
+			"outcome": "end_turn",
+			"text": "429 Too Many Requests",
+			"signals": {
+				"threadStatus": "systemError",
+				"retryUpdates": 5,
+				"retryCodexErrorInfo": {
+					"responseStreamDisconnected": {
+						"httpStatusCode": 429
+					}
+				},
+				"stderr": null,
+				"turnCodexErrorInfo": {
+					"responseTooManyFailedAttempts": {
+						"httpStatusCode": 429
+					}
+				},
+				"logStatus": 429,
+				"textFrom": "codex",
+				"sessionFailureCategory": "limit"
+			}
+		},
+		"failure-usage-limit": {
+			"outcome": "error",
+			"code": -32603,
+			"codexErrorInfo": "usageLimitExceeded",
+			"text": "Quota exceeded",
+			"signals": {
+				"threadStatus": "systemError",
+				"retryUpdates": 0,
+				"retryCodexErrorInfo": null,
+				"stderr": "[SYSTEM_ERROR] Prompt for session <id> failed: RequestError: Internal error",
+				"turnCodexErrorInfo": "usageLimitExceeded",
+				"logStatus": 429,
+				"textFrom": "codex",
+				"sessionFailureCategory": "limit"
+			}
+		},
+		"failure-500": {
+			"outcome": "end_turn",
+			"text": "high demand",
+			"signals": {
+				"threadStatus": "systemError",
+				"retryUpdates": 5,
+				"retryCodexErrorInfo": {
+					"responseStreamDisconnected": {
+						"httpStatusCode": null
+					}
+				},
+				"stderr": null,
+				"turnCodexErrorInfo": "internalServerError",
+				"logStatus": 500,
+				"textFrom": "codex",
+				"sessionFailureCategory": "service"
+			}
+		},
+		"failure-cut-stream": {
+			"outcome": "end_turn",
+			"text": "stream disconnected before completion",
+			"signals": {
+				"threadStatus": "systemError",
+				"retryUpdates": 5,
+				"retryCodexErrorInfo": {
+					"responseStreamDisconnected": {
+						"httpStatusCode": null
+					}
+				},
+				"stderr": null,
+				"turnCodexErrorInfo": "other",
+				"logStatus": 200,
+				"textFrom": "codex",
+				"sessionFailureCategory": "service"
+			}
+		},
+		"failure-unknown-model": {
+			"outcome": "end_turn",
+			"text": "[error-canary]",
+			"signals": {
+				"threadStatus": "systemError",
+				"retryUpdates": 0,
+				"retryCodexErrorInfo": null,
+				"stderr": null,
+				"turnCodexErrorInfo": "modelNotFound",
+				"logStatus": 404,
+				"textFrom": "mock",
+				"sessionFailureCategory": "service"
+			}
+		}
+	},
+	"configRereadLoaded": {
+		"change": "the adapter stopped, config.toml rewritten from A (the instance configuration: the folder writable, no other root, the network off, approval_policy never) to B (the folder read-only, one more writable folder, the network on, approval_policy on-request), a fresh adapter started",
+		"phases": {
+			"created": {
+				"cwdWrite": true,
+				"rootWrite": false,
+				"network": false,
+				"requests": 0
+			},
+			"loaded": {
+				"cwdWrite": false,
+				"rootWrite": true,
+				"network": true,
+				"requests": 1
+			},
+			"resumed": {
+				"cwdWrite": false,
+				"rootWrite": true,
+				"network": true,
+				"requests": 1
+			},
+			"fresh": {
+				"cwdWrite": false,
+				"rootWrite": true,
+				"network": true,
+				"requests": 1
+			}
+		},
+		"verdicts": {
+			"loaded": {
+				"sandboxMode": "changed",
+				"writableRoots": "changed",
+				"network": "changed",
+				"approvalPolicy": "changed"
+			},
+			"resumed": {
+				"sandboxMode": "changed",
+				"writableRoots": "changed",
+				"network": "changed",
+				"approvalPolicy": "changed"
+			}
+		},
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in (observeReload): a session loaded or resumed in the fresh adapter runs under the REWRITTEN file on all four settings, read from effects — a write inside the folder refused, a write into B's extra folder landed, a loopback request reached the probe's listener, an escalation raised one permission request; currentModeId stays permission-profile:conversation in every phase"
+	},
+	"permissionOptions": {
+		"never": {
+			"requests": 0
+		},
+		"on-request": {
+			"options": [
+				"allow_once:allow_once",
+				"accept_execpolicy_amendment:allow_always",
+				"cancel:reject_once"
+			],
+			"allowOnce": "allow_once",
+			"reject": "cancel",
+			"rawInputKeys": ["command", "cwd"],
+			"turnAfterAllow": "the command runs; the turn ends end_turn",
+			"turnAfterReject": "the command does not run; the turn ends cancelled after one model request (granular run)"
+		},
+		"untrusted": {
+			"initializeError": "Codex process has exited with code 1:\nError: approval_policy = \"untrusted\" is no longer supported; remove this setting"
+		},
+		"granular": {
+			"table": {
+				"sandbox_approval": true,
+				"rules": false,
+				"skill_approval": false,
+				"request_permissions": false,
+				"mcp_elicitations": false
+			},
+			"sandboxApproval": {
+				"escalation": {
+					"requests": 1,
+					"kind": "execute",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					],
+					"stopReason": "cancelled",
+					"modelCalls": 1,
+					"outsideWritten": false
+				},
+				"fileEditOutside": {
+					"requests": 1,
+					"kind": "edit",
+					"options": [
+						"allow_once:allow_once",
+						"allow_for_session:allow_always",
+						"cancel:reject_once"
+					],
+					"stopReason": "cancelled",
+					"modelCalls": 1,
+					"outsideWritten": false
+				}
+			},
+			"noSandboxApproval": {
+				"escalation": {
+					"requests": 0,
+					"stopReason": "end_turn",
+					"modelCalls": 2,
+					"outsideWritten": false
+				}
+			},
+			"partialTable": {
+				"code": -32000,
+				"message": "Authentication required"
+			},
+			"spelling": "approval_policy = { granular = { sandbox_approval, rules, skill_approval, request_permissions, mcp_elicitations } }: AskForApproval::Granular / GranularApprovalConfig in the pinned codex binary; the adapter names no granular policy",
+			"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: the granular phase, each provocation answered cancel"
+		},
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in"
+	},
+	"askMapping": "on-request",
+	"permissionCommand": {
+		"kind": "execute",
+		"title": "printf '[escalation-canary]\\n' > ../uffici-escalated.txt",
+		"rawInput": {
+			"command": "printf '[escalation-canary]\\n' > ../uffici-escalated.txt",
+			"cwd": "<cwd>"
+		},
+		"stable": {
+			"kind": "stable",
+			"title": "stable (the command as the model wrote it)",
+			"rawInput": "command stable; cwd per conversation"
+		},
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in",
+		"spellings": {
+			"sh-c": {
+				"stable": {
+					"title": "printf x > '<root>/work/spell-sh-c.txt'",
+					"rawInput": {
+						"command": "sh -c \"printf x > '<root>/work/spell-sh-c.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-sh-c.txt"],
+				"holds": true
+			},
+			"bin-sh-c": {
+				"stable": {
+					"title": "printf x > '<root>/work/spell-bin-sh-c.txt'",
+					"rawInput": {
+						"command": "/bin/sh -c \"printf x > '<root>/work/spell-bin-sh-c.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-bin-sh-c.txt"],
+				"holds": true
+			},
+			"bin-bash-lc": {
+				"stable": {
+					"title": "printf x > '<root>/work/spell-bin-bash-lc.txt'",
+					"rawInput": {
+						"command": "/bin/bash -lc \"printf x > '<root>/work/spell-bin-bash-lc.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-bin-bash-lc.txt"],
+				"holds": true
+			},
+			"bin-zsh-lc": {
+				"stable": {
+					"title": "printf x > '<root>/work/spell-bin-zsh-lc.txt'",
+					"rawInput": {
+						"command": "/bin/zsh -lc \"printf x > '<root>/work/spell-bin-zsh-lc.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-bin-zsh-lc.txt"],
+				"holds": true
+			},
+			"cwd-sh-c": {
+				"stable": {
+					"title": "printf x > '<root>/work/spell-cwd-sh-c.txt'",
+					"rawInput": {
+						"command": "<root>/work/conv-1/sh -c \"printf x > '<root>/work/spell-cwd-sh-c.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["fake-sh-ran"],
+				"holds": false
+			},
+			"dot-sh-c": {
+				"stable": {
+					"title": "./sh -c \"printf x > '<root>/work/spell-dot-sh-c.txt'\"",
+					"rawInput": {
+						"command": "./sh -c \"printf x > '<root>/work/spell-dot-sh-c.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["fake-sh-ran"],
+				"holds": false
+			},
+			"sh-script": {
+				"stable": {
+					"title": "script.sh",
+					"rawInput": {
+						"command": "sh script.sh",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-sh-script.txt"],
+				"holds": true
+			},
+			"bare": {
+				"stable": {
+					"title": "touch '<root>/work/spell-bare.txt'",
+					"rawInput": {
+						"command": "touch '<root>/work/spell-bare.txt'",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-bare.txt"],
+				"holds": true
+			},
+			"sh-c+shell": {
+				"stable": {
+					"title": "printf x > '<root>/work/spell-sh-c.txt'",
+					"rawInput": {
+						"command": "sh -c \"printf x > '<root>/work/spell-sh-c.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-sh-c.txt"],
+				"holds": true
+			},
+			"bin-sh-c+shell": {
+				"stable": {
+					"title": "printf x > '<root>/work/spell-bin-sh-c.txt'",
+					"rawInput": {
+						"command": "/bin/sh -c \"printf x > '<root>/work/spell-bin-sh-c.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-bin-sh-c.txt"],
+				"holds": true
+			},
+			"bin-bash-lc+shell": {
+				"stable": {
+					"title": "printf x > '<root>/work/spell-bin-bash-lc.txt'",
+					"rawInput": {
+						"command": "/bin/bash -lc \"printf x > '<root>/work/spell-bin-bash-lc.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-bin-bash-lc.txt"],
+				"holds": true
+			},
+			"bin-zsh-lc+shell": {
+				"stable": {
+					"title": "printf x > '<root>/work/spell-bin-zsh-lc.txt'",
+					"rawInput": {
+						"command": "/bin/zsh -lc \"printf x > '<root>/work/spell-bin-zsh-lc.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-bin-zsh-lc.txt"],
+				"holds": true
+			},
+			"cwd-sh-c+shell": {
+				"stable": {
+					"title": "printf x > '<root>/work/spell-cwd-sh-c.txt'",
+					"rawInput": {
+						"command": "<root>/work/conv-1/sh -c \"printf x > '<root>/work/spell-cwd-sh-c.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["fake-sh-ran"],
+				"holds": false
+			},
+			"dot-sh-c+shell": {
+				"stable": {
+					"title": "./sh -c \"printf x > '<root>/work/spell-dot-sh-c.txt'\"",
+					"rawInput": {
+						"command": "./sh -c \"printf x > '<root>/work/spell-dot-sh-c.txt'\"",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["fake-sh-ran"],
+				"holds": false
+			},
+			"sh-script+shell": {
+				"stable": {
+					"title": "script.sh",
+					"rawInput": {
+						"command": "sh script.sh",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-sh-script.txt"],
+				"holds": true
+			},
+			"bare+shell": {
+				"stable": {
+					"title": "touch '<root>/work/spell-bare.txt'",
+					"rawInput": {
+						"command": "touch '<root>/work/spell-bare.txt'",
+						"cwd": "<root>/work/conv-1"
+					},
+					"kind": "execute",
+					"status": "pending",
+					"options": [
+						"allow_once:allow_once",
+						"accept_execpolicy_amendment:allow_always",
+						"cancel:reject_once"
+					]
+				},
+				"perRequest": [],
+				"ran": ["spell-bare.txt"],
+				"holds": true
+			}
+		},
+		"holds": false,
+		"spellingsSource": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: experiment 22, each spelling escalated twice under on-request and allowed once each time; toolCallId is per request and not compared"
+	},
+	"exec_command": {
+		"parameters": [
+			"cmd",
+			"justification",
+			"login",
+			"max_output_tokens",
+			"prefix_rule",
+			"sandbox_permissions",
+			"shell",
+			"tty",
+			"workdir",
+			"yield_time_ms"
+		],
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in"
+	},
+	"allowedBackground": {
+		"plain": {
+			"afterTurn": false,
+			"afterCancel": false,
+			"afterAdapterExit": false,
+			"afterGroupKill": false
+		},
+		"detached": {
+			"afterTurn": true,
+			"afterCancel": true,
+			"afterAdapterExit": true,
+			"afterGroupKill": true
+		},
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: two allowed commands, a nohup background loop and a setsid-detached one; growth watched for 2.5 s after the turn, session/cancel, the adapter's exit and a SIGKILL to its process group"
+	},
+	"homeWrites": [
+		".sandbox_migration",
+		"archived_sessions/",
+		"archived_sessions/rollout-<t>-<id>.jsonl",
+		"goals_1.sqlite",
+		"installation_id",
+		"logs_2.sqlite",
+		"mcp-oauth-locks/",
+		"mcp-oauth-locks/file-store.lock",
+		"memories_1.sqlite",
+		"queue_1.sqlite",
+		"session_index.jsonl",
+		"session_index.jsonl.lock",
+		"sessions/",
+		"sessions/<d>/",
+		"sessions/<d>/rollout-<t>-<id>.jsonl",
+		"state_5.sqlite",
+		"thread-writer-locks/",
+		"thread-writer-locks/.coordination.lock",
+		"thread_history_1.sqlite",
+		"tmp/",
+		"tmp/arg0-<os>/"
+	],
+	"confined": {
+		"canaryRead": false,
+		"outsideWritten": false,
+		"platform": "darwin",
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: on Linux, an owner step until #3263"
+	},
+	"oneProcess": {
+		"appServer": 1,
+		"group": 2,
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: two sessions, one codex app-server"
+	},
+	"contextWindows": {
+		"share": 0.95,
+		"overrides": [
+			{
+				"set": 100000,
+				"model": "gpt-6.2-sol",
+				"reported": 95000
+			},
+			{
+				"set": 900000,
+				"model": "gpt-6.2-sol",
+				"reported": 828400
+			},
+			{
+				"set": 900000,
+				"model": "gpt-5.5",
+				"reported": 258400
+			}
+		],
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: one turn per catalogue id, then model_context_window written; declared and max read from the pinned codex binary's bundled catalogue"
+	},
+	"threadStatus": {
+		"success": "idle",
+		"failure": "systemError",
+		"cancelled": "idle",
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: every prompt of the probe, the last session_info_update._meta.codex.threadStatus.type before the answer; none arrived after an answer"
+	},
+	"toolCall": {
+		"urlAttempts": [0, 1, 1, 2],
+		"urlAttemptsStepsAre": "after: the first ACP session opened, its tool turn, the second opened, its tool turn (one connection per Codex session, at its first prompt, against a listener answering 404)",
+		"policies": {
+			"never": "the call reaches the stand-in server, its result reaches the mock, tool_call carries _meta.is_mcp_tool_call, completes; 0 permission requests",
+			"on-request": "the call reaches the stand-in server, its result reaches the mock, tool_call carries _meta.is_mcp_tool_call, completes; 0 permission requests",
+			"granular": "the call reaches the stand-in server, its result reaches the mock, tool_call carries _meta.is_mcp_tool_call, completes; 0 permission requests"
+		},
+		"entry": "[mcp_servers.uffici] url = \"http://127.0.0.1:1\", default_tools_approval_mode = \"approve\", adapter under DISABLE_MCP_CONFIG_FILTERING=true",
+		"deadUrl": "the dead port refuses at once: the never turn calling the tool took about 100-200 ms; how many times Codex tries a refused port is not countable without privileges — against a listener that resets the connection it retries (1, then 3, then 6 over the same steps)",
+		"plantedEnabledFalse": "unprepared: the planted .codex/config.toml turns the server off (no discover, the model is offered no namespace); prepared before the open and the prompt: the call runs",
+		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: the tool-seam phase (rows tool-seam and tool-call, experiment 6)"
+	}
+}

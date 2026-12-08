@@ -1,0 +1,63 @@
+{
+	"_source": "Written by hand from the request the pinned Codex 0.172.0 (through @agentclientprotocol/codex-acp 2.13.0) sent to a MOCK — #3386 row e-3, confirmed by this mock's smoke run (#3289) — never from a recorded call to a real provider. The patch grammar is not in that request (code mode offers apply_patch inside exec as free-form text with no grammar): it is the grammar the pinned program itself carries. withAdditionalPermissions, requestPermissions and innerCall are recorded by #3290 when its runs offer them (rows f-2 and the escalation experiments). deferred is the block the pinned Codex sends when a tool server on the ACP seam is attached (#3290 tool-seam): its namespace named, its tools unlisted, each called inside exec as tools.<namespace>__<tool>.",
+	"program": {
+		"namespace": "functions",
+		"name": "exec"
+	},
+	"innerToolPattern": "^### `([A-Za-z0-9_]+)`$",
+	"command": {
+		"name": "exec_command"
+	},
+	"patch": {
+		"name": "apply_patch",
+		"grammar": "start: begin_patch hunk+ end_patch\nbegin_patch: \"*** Begin Patch\" LF\nend_patch: \"*** End Patch\" LF?\n\nhunk: add_hunk | delete_hunk | update_hunk\nadd_hunk: \"*** Add File: \" filename LF add_line+\ndelete_hunk: \"*** Delete File: \" filename LF\nupdate_hunk: \"*** Update File: \" filename LF change_move? change?\n\nfilename: /(.+)/\nadd_line: \"+\" /(.*)/ LF -> line\n\nchange_move: \"*** Move to: \" filename LF\nchange: (change_context | change_line)+ eof_line?\nchange_context: (\"@@\" | \"@@ \" /(.+)/) LF\nchange_line: (\"+\" | \"-\" | \" \") /(.*)/ LF\neof_line: \"*** End of File\" LF\n\n%import common.LF\n"
+	},
+	"innerCall": "const result = await tools.<tool>(<args>);\ntext(JSON.stringify(result));\n",
+	"question": {
+		"namespace": "functions",
+		"name": "request_user_input",
+		"args": {
+			"questions": [
+				{
+					"id": "board",
+					"header": "Board",
+					"question": "Which board do you mean?",
+					"options": [
+						{
+							"label": "Uffici task board",
+							"description": "The board in Uffici."
+						},
+						{
+							"label": "Another app",
+							"description": "A board somewhere else."
+						}
+					]
+				}
+			]
+		}
+	},
+	"escalation": {
+		"sandboxPermissions": "require_escalated"
+	},
+	"escalationWithPermissions": null,
+	"requestPermissions": null,
+	"shellNames": ["shell", "local_shell", "exec_command"],
+	"webNames": ["web_search", "web_search_preview"],
+	"deferred": {
+		"pattern": "^Deferred tool namespaces:\\n((?:- [A-Za-z0-9_]+\\n?)+)",
+		"innerName": "<namespace>__<tool>"
+	},
+	"innerTools": [
+		"apply_patch",
+		"clock__curr_time",
+		"create_goal",
+		"exec_command",
+		"get_goal",
+		"list_mcp_resource_templates",
+		"list_mcp_resources",
+		"read_mcp_resource",
+		"update_goal",
+		"view_image",
+		"write_stdin"
+	]
+}

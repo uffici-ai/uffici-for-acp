@@ -1,0 +1,1463 @@
+/**
+ * The ACP client (#3258): the adapter's process and its one connection, a session
+ * per conversation, every open and prompt behind the package's checks, the one
+ * sender of a permission answer, the one early end of a turn, and the one restart.
+ *
+ * It names no harness, no vendor, no tool and no mode: every parameter of an update
+ * or a request is handed to the package unread. What it calls of ACP is the stable
+ * v1 schema of the protocol library's 2.12.0 line (`stable.ts`, held by a test).
+ */
+
+import { ActivityTracker } from "../activity.ts";
+import {
+	type AcpValue,
+	type ClassifiedPermission,
+	type ConversationRef,
+	type FailureKind,
+	type HarnessPackage,
+	type HarnessSession,
+	type Instance,
+	InstanceNotReady,
+	type MachineFacts,
+	type NotReadyReason,
+	PERMISSION_KINDS,
+	type PermissionRequest,
+	type SessionModeState,
+	type TurnOutcome,
+} from "../harness-package.ts";
+import type { LogShipper } from "../log/shipper.ts";
+import { type EndedKind, FAILURE_ROWS, type RowId } from "../outcomes.ts";
+import { answerHarnessRequest, type HarnessRequestPolicy } from "../permissions.ts";
+import { isPromptBlocks, type PromptBlocks } from "../prompt/frame.ts";
+import { isSystemInstructions, type SystemInstructions } from "../prompt/system.ts";
+import {
+	type CheckResult,
+	type DriftCause,
+	Readiness,
+	type ReadinessWire,
+	runCheck,
+	standingChecks,
+} from "../readiness.ts";
+import { DiskFull, type SessionStore } from "../sessions/store.ts";
+import {
+	createToolServer,
+	type OpenRequests,
+	type ToolServer,
+	type ToolWire,
+} from "../tools/server.ts";
+import type { ServedTools, ToolTransport } from "../tools/transport.ts";
+import { PLUGIN_VERSION } from "../version.ts";
+import type { Clock } from "../wire/client.ts";
+import { Counters, labelOf, type TurnStats } from "./counters.ts";
+import { ConnectionClosed, JsonRpcConnection, METHOD_NOT_FOUND, RpcError } from "./jsonrpc.ts";
+import {
+	NO_SETTINGS,
+	RestartCoordinator,
+	type RestartOptions,
+	type SettingsHolder,
+	type StartResult,
+} from "./lifecycle.ts";
+import { AgentProcess } from "./process.ts";
+
+export const ACP_PROTOCOL_VERSION = 1;
+/** A session with no prompt for this long is closed; its map entry stays. */
+export const IDLE_CLOSE_MS = 30 * 60_000;
+/** How often idle sessions are looked for. */
+export const IDLE_SWEEP_MS = 60_000;
+/** After `endTurn`, how long a prompt may take to return before the adapter is stopped. */
+export const CANCEL_KILL_MS = 35_000;
+/** On shutdown, how long the session closes are waited for. */
+export const SHUTDOWN_CLOSE_MS = 2_000;
+/** How often counts outside any request are written, at most. */
+export const COUNTS_LINE_MS = 60_000;
+
+/** Methods only the core sends: `session.send` refuses them. */
+export const RESERVED_METHODS: readonly string[] = [
+	"initialize",
+	"authenticate",
+	"logout",
+	"session/new",
+	"session/load",
+	"session/resume",
+	"session/prompt",
+	"session/cancel",
+	"session/close",
+	"session/delete",
+	"session/set_mode",
+	"session/list",
+];
+
+/** A turn ends with a row of the outcome table, never posting what threw. */
+export class TurnEnd extends Error {
+	readonly row: RowId;
+	readonly reason: NotReadyReason | undefined;
+	readonly cause: DriftCause | undefined;
+	/** Whether the fault was already reported (a start's own checks did). */
+	readonly reported: boolean;
+
+	constructor(
+		row: RowId,
+		options: { reason?: NotReadyReason; cause?: DriftCause; reported?: boolean } = {},
+	) {
+		super(`the turn ended: ${row}`);
+		this.name = "TurnEnd";
+		this.row = row;
+		this.reason = options.reason;
+		this.cause = options.cause;
+		this.reported = options.reported === true;
+	}
+}
+
+/** The session was closed under the turn (a restart, an exit): the turn opens it again. */
+export class SessionGone extends Error {
+	constructor() {
+		super("the session closed before its prompt");
+		this.name = "SessionGone";
+	}
+}
+
+/** The row and fault of a throw a package member made during a check. */
+function faultEnd(thrown: unknown, cause: DriftCause): TurnEnd {
+	if (thrown instanceof InstanceNotReady) {
+		const rows: Record<NotReadyReason, RowId> = {
+			sign_in_required: "not_signed_in",
+			machine_policy: "machine_policy",
+			mode_refused: "mode_not_confirmed",
+			confinement_unavailable: "confinement_unavailable",
+			drift: "drift",
+		};
+		return new TurnEnd(rows[thrown.reason], { reason: thrown.reason, cause });
+	}
+	return new TurnEnd("drift", { reason: "drift", cause });
+}
+
+/** What one prompt was doing when it returned. */
+export interface TurnCapture {
+	readonly chunks: string[];
+	readonly parts: AcpValue[];
+	/** The root session's `session_info_update`s of the prompt, unread (#3258 requirement 16). */
+	readonly infoUpdates: AcpValue[];
+	readonly tracker: ActivityTracker;
+	readonly stats: TurnStats;
+	inPrompt: boolean;
+	/** The row the core ended this turn with, and the request's kind for the `endTurn` path. */
+	ended?: { readonly row: RowId; readonly kind?: EndedKind };
+	/** `end_turn` with `relay`: no sentence, one follow-up prompt. */
+	relay?: string;
+	/** An `allow_once` was sent in this turn (Y4). */
+	approved: boolean;
+	/** A request under `never` reached the package's path: a standing drift fault. */
+	standingFault: boolean;
+	cancelledByWire: boolean;
+	killTimer?: unknown;
+}
+
+export type PromptResult =
+	| { readonly stopReason: string }
+	| { readonly error: AcpValue }
+	| { readonly exited: true };
+
+type Pending =
+	| {
+			readonly type: "permission";
+			readonly request: PermissionRequest;
+			readonly resolve: (value: unknown) => void;
+	  }
+	| { readonly type: "elicitation"; readonly resolve: (value: unknown) => void };
+
+export class AcpSession implements HarnessSession {
+	modeState: SessionModeState;
+	isOpen = true;
+	firstPromptDone = false;
+	lastUsed: number;
+	/** A turn holds it: it is never closed for idleness or for capacity. */
+	busy = false;
+	capture: TurnCapture | undefined;
+	readonly pending = new Map<number, Pending>();
+	/** Uffici's tool server for this session, and its attachment (#3260). */
+	tools: { readonly server: ToolServer; readonly served: ServedTools } | undefined;
+	/** The list was read at the open: the first prompt after it reads it again for nothing. */
+	toolsFresh = false;
+
+	constructor(
+		private readonly client: AcpClient,
+		readonly sessionId: string,
+		readonly conversation: ConversationRef,
+		modeState: SessionModeState,
+		readonly isNew: boolean,
+		now: number,
+		/** The digest of the system-side block this session was opened with (#3259). */
+		readonly blockHash: string,
+	) {
+		this.modeState = modeState;
+		this.lastUsed = now;
+	}
+
+	send(method: string, params: Readonly<Record<string, AcpValue>>): Promise<AcpValue> {
+		return this.client.sessionSend(this, method, params);
+	}
+}
+
+/** A question handler (#3262): answers an elicitation, or `undefined` to leave it. */
+export type QuestionHandler = (
+	session: HarnessSession,
+	elicitation: AcpValue,
+) => Promise<AcpValue | undefined>;
+
+export interface AcpClientOptions {
+	readonly pkg: HarnessPackage;
+	readonly instance: Instance;
+	/** What the core read from the plugin's own environment for the agent. */
+	readonly env: Readonly<Record<string, string>>;
+	readonly clock: Clock;
+	readonly log: Pick<LogShipper, "info" | "warn" | "error" | "debug">;
+	readonly store: SessionStore;
+	/** The wire's side of readiness: `ready()` and `reportStatus`. */
+	readonly wire: Pick<ReadinessWire, "ready" | "reportStatus">;
+	/** The machine facts from the companion's hello. */
+	readonly machine?: () => MachineFacts;
+	readonly settings?: SettingsHolder;
+	readonly permissionPolicy?: HarnessRequestPolicy;
+	readonly questionHandler?: QuestionHandler;
+	/**
+	 * Uffici's tools (#3260): every session gets its own server, bound to its
+	 * conversation, attached through `transport`. Absent, no tool server is attached.
+	 */
+	readonly tools?: {
+		readonly transport: ToolTransport;
+		readonly wire: ToolWire;
+		readonly ledger: OpenRequests;
+	};
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export class AcpClient {
+	private readonly pkg: HarnessPackage;
+	private readonly clock: Clock;
+	private readonly log: AcpClientOptions["log"];
+	private readonly store: SessionStore;
+	private readonly settings: SettingsHolder;
+	private readonly maxOpenSessions: number;
+	readonly readiness: Readiness;
+	private readonly restarts: RestartCoordinator;
+
+	private proc: AgentProcess | undefined;
+	private conn: JsonRpcConnection | undefined;
+	private agentCapabilities: Record<string, unknown> = {};
+	private lifecycle: Promise<unknown> = Promise.resolve();
+	private readonly open = new Map<string, AcpSession>();
+	private inFlight = 0;
+	private idleWaiters: (() => void)[] = [];
+	private openHold: { reason: "settings" | undefined; released: Promise<void> } | undefined;
+	/** Y4: no new prompt of any session until a restart has started. */
+	private gate: { released: Promise<void>; release: () => void } | undefined;
+	private restartDone: Promise<void> = Promise.resolve();
+	/** Counts that arise outside any request. */
+	readonly counts = new Counters();
+	private countsTimer: unknown;
+	private idleTimer: unknown;
+	private stopping = false;
+	/** A removal is owed: the turn's end asks the restart that runs it. */
+	removalOwed = false;
+
+	constructor(private readonly options: AcpClientOptions) {
+		this.pkg = options.pkg;
+		this.clock = options.clock;
+		this.log = options.log;
+		this.store = options.store;
+		this.settings = options.settings ?? NO_SETTINGS;
+		this.maxOpenSessions = options.pkg.maxOpenSessions;
+		this.readiness = new Readiness(
+			{
+				ready: () => options.wire.ready(),
+				reportStatus: (status) => options.wire.reportStatus(status),
+				log: options.log,
+			},
+			options.clock,
+			() => this.recheck(),
+		);
+		this.restarts = new RestartCoordinator({
+			holdOpens: (reason) => this.holdOpens(reason),
+			waitForPrompts: (boundMs) => this.waitForPrompts(boundMs),
+			endOpenTurns: () => this.endOpenTurns(),
+			stop: (killProcessGroup) => this.stopAdapter(killProcessGroup),
+			start: () => this.startAdapter("restart"),
+			callbackFailed: (errorName) =>
+				this.log.warn("acp.while_stopped_failed", {
+					event: "acp.while_stopped_failed",
+					errorName,
+				}),
+		});
+		if (this.store.owed().length > 0) this.removalOwed = true;
+	}
+
+	// ─── Boot and shutdown ──────────────────────────────────────────────────
+
+	/** At start, after the hello: the owed removals, then the start checks; `ready` only when they pass. */
+	async boot(): Promise<StartResult> {
+		this.armTimers();
+		const removed: string[] = [];
+		const owed = this.store.owed().length > 0;
+		const result = await this.restartAdapter({
+			boundMs: this.pkg.turnLimitMs(),
+			...(owed ? { whileStopped: () => this.removeOwed(removed) } : {}),
+		});
+		this.settleRemovals(result, removed);
+		return result;
+	}
+
+	/** Closes every session within the shutdown bound, then stops the adapter. */
+	async shutdown(): Promise<void> {
+		this.stopping = true;
+		this.readiness.stop();
+		this.clock.clearTimeout(this.countsTimer);
+		this.clock.clearTimeout(this.idleTimer);
+		this.flushCounts();
+		const conn = this.conn;
+		if (conn !== undefined) {
+			const closes = [...this.open.values()].map((session) =>
+				conn.request("session/close", { sessionId: session.sessionId }).catch(() => undefined),
+			);
+			let timer: unknown;
+			await Promise.race([
+				Promise.all(closes),
+				new Promise<void>((resolve) => {
+					timer = this.clock.setTimeout(resolve, SHUTDOWN_CLOSE_MS);
+				}),
+			]);
+			this.clock.clearTimeout(timer);
+		}
+		// Stopped for good: the whole group, so nothing the adapter started outlives it.
+		await this.stopAdapter(true);
+	}
+
+	private armTimers(): void {
+		const sweep = () => {
+			if (this.stopping) return;
+			void this.closeIdle(this.clock.now());
+			this.idleTimer = this.clock.setTimeout(sweep, IDLE_SWEEP_MS);
+		};
+		this.idleTimer = this.clock.setTimeout(sweep, IDLE_SWEEP_MS);
+		const counts = () => {
+			if (this.stopping) return;
+			this.flushCounts();
+			this.countsTimer = this.clock.setTimeout(counts, COUNTS_LINE_MS);
+		};
+		this.countsTimer = this.clock.setTimeout(counts, COUNTS_LINE_MS);
+	}
+
+	/** The `counts` line: counts outside any request, only when one is non-zero. */
+	flushCounts(): void {
+		if (this.counts.empty) return;
+		this.log.info("counts", { event: "counts", ...this.counts.attrs() });
+		this.counts.clear();
+	}
+
+	// ─── The lifecycle (requirement 33) ─────────────────────────────────────
+
+	/** Runs `work` under the one lifecycle lock. */
+	private locked<T>(work: () => Promise<T>): Promise<T> {
+		const run = this.lifecycle.then(work, work);
+		this.lifecycle = run.catch(() => undefined);
+		return run;
+	}
+
+	/** Whether the adapter runs and its connection is up. */
+	get adapterRunning(): boolean {
+		return this.proc?.running === true && this.conn !== undefined && !this.conn.isClosed;
+	}
+
+	/** The process's id, for the tests' process-group check. */
+	get adapterPid(): number | undefined {
+		return this.proc?.pid;
+	}
+
+	private stopAdapter(killProcessGroup: boolean): Promise<void> {
+		return this.locked(async () => {
+			const proc = this.proc;
+			const conn = this.conn;
+			this.proc = undefined;
+			this.conn = undefined;
+			this.closeAllSessions();
+			conn?.close();
+			await proc?.stop(this.clock, killProcessGroup);
+		});
+	}
+
+	/**
+	 * Requirement 23's start checks, then the process and its `initialize`. `lazy` is
+	 * the start before a prompt after the process exited by itself: its fault is
+	 * reported by the turn, after the turn's row.
+	 */
+	private startAdapter(mode: "restart" | "lazy"): Promise<StartResult> {
+		return this.locked(async () => {
+			if (this.adapterRunning) return { started: true };
+			const result = await this.startChecks();
+			if (result.ok) {
+				if (this.readiness.reason !== undefined || !this.everReady) {
+					this.everReady = true;
+					this.readiness.markReady();
+				}
+				return { started: true };
+			}
+			if (result.reason === undefined) {
+				this.readiness.notStarted();
+				return { started: false };
+			}
+			if (mode === "restart") this.readiness.report(result.reason, result.cause, true);
+			return { started: false, reason: result.reason };
+		});
+	}
+
+	private everReady = false;
+
+	private async startChecks(): Promise<CheckResult> {
+		const instance = this.instance();
+		const layout = await runCheck(() => this.pkg.layoutHome(instance), "home");
+		if (!layout.ok) return layout;
+		const drift = await runCheck(() => this.pkg.detectDrift(instance), "home");
+		if (!drift.ok) return drift;
+		const signIn = await runCheck(() => this.pkg.signInState(instance), "home");
+		if (!signIn.ok) return signIn;
+		if (signIn.value === "not_signed_in") return { ok: false, reason: "sign_in_required" };
+		let command: Awaited<ReturnType<HarnessPackage["start"]>>;
+		try {
+			command = await this.pkg.start(instance, this.options.env, this.settings.current());
+		} catch (thrown) {
+			if (thrown instanceof InstanceNotReady) return { ok: false, reason: thrown.reason };
+			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "start" });
+			return { ok: false };
+		}
+		if (!(await this.spawn(command))) return { ok: false };
+		const sandbox = await runCheck(() => this.pkg.sandboxCheck(instance), "home");
+		if (!sandbox.ok || sandbox.value !== "ok") {
+			await this.killUnready();
+			return sandbox.ok ? { ok: false, reason: "confinement_unavailable" } : sandbox;
+		}
+		return { ok: true };
+	}
+
+	private async killUnready(): Promise<void> {
+		const proc = this.proc;
+		this.conn?.close();
+		this.proc = undefined;
+		this.conn = undefined;
+		await proc?.stop(this.clock, false);
+	}
+
+	private instance(): Instance {
+		return { ...this.options.instance, machine: this.options.machine?.() ?? {} };
+	}
+
+	private async spawn(command: Awaited<ReturnType<HarnessPackage["start"]>>): Promise<boolean> {
+		let proc: AgentProcess;
+		try {
+			proc = await AgentProcess.spawn(command);
+		} catch {
+			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "spawn" });
+			return false;
+		}
+		const stdin = proc.child.stdin;
+		const stdout = proc.child.stdout;
+		if (stdin === null || stdout === null) {
+			await proc.stop(this.clock, false);
+			return false;
+		}
+		const conn = new JsonRpcConnection(stdout, stdin, {
+			request: (method, params) => this.incomingRequest(method, params),
+			notification: (method, params) => this.incomingNotification(method, params),
+		});
+		this.proc = proc;
+		this.conn = conn;
+		void proc.exited.then(() => {
+			conn.close();
+			if (this.proc === proc) {
+				this.proc = undefined;
+				this.conn = undefined;
+				this.closeAllSessions();
+				this.log.warn("acp.agent_exited", { event: "acp.agent_exited" });
+			}
+		});
+		try {
+			const answer = await conn.request("initialize", {
+				protocolVersion: ACP_PROTOCOL_VERSION,
+				clientCapabilities: this.clientCapabilities(),
+				clientInfo: { name: "uffici-for-acp", version: PLUGIN_VERSION },
+			});
+			const capabilities = isObject(answer) ? answer.agentCapabilities : undefined;
+			this.agentCapabilities = isObject(capabilities) ? capabilities : {};
+		} catch {
+			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "initialize" });
+			await this.killUnready();
+			return false;
+		}
+		// Requirement 6: every open passes the instructions; an agent that cannot take them serves none.
+		if (!isObject(this.sessionCapabilities().systemPrompt)) {
+			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "system_prompt" });
+			await this.killUnready();
+			return false;
+		}
+		return true;
+	}
+
+	private clientCapabilities(): Record<string, unknown> {
+		return this.options.questionHandler === undefined ? {} : { elicitation: { form: {} } };
+	}
+
+	private sessionCapabilities(): Record<string, unknown> {
+		const value = this.agentCapabilities.sessionCapabilities;
+		return isObject(value) ? value : {};
+	}
+
+	private closeAllSessions(): void {
+		for (const session of this.open.values()) {
+			session.isOpen = false;
+			this.detachTools(session);
+		}
+		this.open.clear();
+	}
+
+	/** The session's tool server, detached: no call reaches it afterwards. */
+	private detachTools(session: AcpSession): void {
+		const tools = session.tools;
+		if (tools === undefined) return;
+		session.tools = undefined;
+		void tools.served.close().catch(() => undefined);
+	}
+
+	/**
+	 * A session's tool list can be shown again only by closing it and opening it again:
+	 * a resume of a session still open re-lists nothing. So a reopen needs `session/close`
+	 * AND a way back to the same session (resume or load) — never a new one, which would
+	 * cost the conversation its history.
+	 */
+	private canReopenForTools(): boolean {
+		const capabilities = this.sessionCapabilities();
+		return (
+			isObject(capabilities.close) &&
+			(isObject(capabilities.resume) || this.agentCapabilities.loadSession === true)
+		);
+	}
+
+	/**
+	 * The package's `toolSeam` must be the transport's, and the adapter must offer it
+	 * (#3260 requirement 2): a session never opens silently without Uffici's tools, so a
+	 * mismatch or a missing `mcpCapabilities.acp` ends the turn as drift.
+	 */
+	private checkToolSeam(toolSeam: unknown): void {
+		const transport = this.options.tools?.transport;
+		if (transport === undefined || transport.seam === "memory") return;
+		const capabilities = this.agentCapabilities.mcpCapabilities;
+		const offered =
+			transport.seam !== "acp" || (isObject(capabilities) && capabilities.acp === true);
+		if (toolSeam === transport.seam && offered) return;
+		this.log.warn("tools.seam_unavailable", {
+			event: "tools.seam_unavailable",
+			seam: transport.seam,
+			named: typeof toolSeam === "string" ? toolSeam : null,
+			offered,
+		});
+		throw new TurnEnd("drift", { reason: "drift" });
+	}
+
+	/** A tool server for the session about to open, its list read, attached (#3260). */
+	private async attachTools(
+		conversationId: string,
+	): Promise<{ server: ToolServer; served: ServedTools } | undefined> {
+		const tools = this.options.tools;
+		if (tools === undefined) return undefined;
+		const server = createToolServer(conversationId, tools.wire, tools.ledger, {
+			withheld: () => this.pkg.withheldPlatformTools(this.instance()),
+			log: this.log,
+		});
+		await server.refresh();
+		return { server, served: await tools.transport.serve(server) };
+	}
+
+	/**
+	 * Before a prompt: the conversation's tool list read again, and when it changed the
+	 * harness told, then the session closed and opened again (resume or load) so the
+	 * harness reads the new list — never mid-turn. The list is presentation only: a call
+	 * to a tool no longer offered is still refused by the server, the companion and the
+	 * platform.
+	 */
+	private async refreshTools(session: AcpSession): Promise<void> {
+		const tools = session.tools;
+		if (tools === undefined) return;
+		if (session.toolsFresh) {
+			session.toolsFresh = false;
+			return;
+		}
+		if (!(await tools.server.refresh())) return;
+		tools.served.listChanged();
+		if (!this.canReopenForTools()) {
+			this.log.info("tools.list_not_reopened", { event: "tools.list_not_reopened" });
+			return;
+		}
+		this.log.info("tools.list_changed", { event: "tools.list_changed" });
+		await this.closeSession(session);
+		throw new SessionGone();
+	}
+
+	/** The adapter, started again before a prompt when it exited by itself (requirement 1). */
+	private async ensureAdapter(): Promise<void> {
+		await this.restartDone;
+		if (this.adapterRunning) return;
+		const result = await this.startAdapter("lazy");
+		if (result.started) return;
+		if (result.reason === undefined) throw new TurnEnd("agent_not_started");
+		throw faultEnd(new InstanceNotReady(result.reason), "home");
+	}
+
+	// ─── The one restart (requirement 29) ───────────────────────────────────
+
+	restartAdapter(options: RestartOptions): Promise<StartResult> {
+		if (this.pendingRestarts === 0) {
+			this.restartDone = new Promise((resolve) => {
+				this.restartsSettled = resolve;
+			});
+		}
+		this.pendingRestarts += 1;
+		return this.restarts.restart(options).then((result) => {
+			this.pendingRestarts -= 1;
+			if (this.gate !== undefined) {
+				this.gate.release();
+				this.gate = undefined;
+			}
+			if (this.pendingRestarts === 0) this.restartsSettled();
+			return result;
+		});
+	}
+
+	private pendingRestarts = 0;
+	private restartsSettled: () => void = () => {};
+
+	/** Whether a restart is asked for and not yet answered. */
+	private get restarting(): boolean {
+		return this.pendingRestarts > 0;
+	}
+
+	private holdOpens(reason: "settings" | undefined): () => void {
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		this.openHold = { reason, released };
+		return () => {
+			if (this.openHold?.released === released) this.openHold = undefined;
+			release();
+		};
+	}
+
+	/** The hold on opens a restart holds, if any. */
+	get opensHeld():
+		| { readonly reason: "settings" | undefined; readonly released: Promise<void> }
+		| undefined {
+		return this.openHold;
+	}
+
+	promptsInFlight(): number {
+		return this.inFlight;
+	}
+
+	private waitForPrompts(boundMs: number): Promise<boolean> {
+		if (this.inFlight === 0) return Promise.resolve(false);
+		return new Promise((resolve) => {
+			let settled = false;
+			const timer = this.clock.setTimeout(() => {
+				if (settled) return;
+				settled = true;
+				resolve(true);
+			}, boundMs);
+			this.idleWaiters.push(() => {
+				if (settled) return;
+				settled = true;
+				this.clock.clearTimeout(timer);
+				resolve(false);
+			});
+		});
+	}
+
+	private async endOpenTurns(): Promise<void> {
+		for (const session of [...this.open.values()]) {
+			const capture = session.capture;
+			if (capture?.inPrompt !== true) continue;
+			capture.ended ??= { row: "deadline" };
+			await this.endTurn(session);
+		}
+	}
+
+	/** After an approved command's turn: the instance is rebuilt, whatever drift would say (Y4). */
+	async rebuildAfterApproval(): Promise<StartResult> {
+		const result = await this.restartAdapter({
+			boundMs: this.pkg.turnLimitMs(),
+			killProcessGroup: true,
+			whileStopped: () => this.settings.persistKept(),
+		});
+		// Requirement 30: a rebuild that did not start is a standing `drift` (`home`). A
+		// start with a closed reason was already reported, held, with that reason.
+		if (!result.started && result.reason === undefined) this.reportFault("drift", "home", true);
+		return result;
+	}
+
+	/** A standing drift (requirement 28): a restart, whose passing start drops the hold. */
+	restartForStandingFault(): Promise<StartResult> {
+		return this.restartAdapter({ boundMs: this.pkg.turnLimitMs() });
+	}
+
+	/** Runs every owed removal through a restart (requirements 4, 24, 33). */
+	async requestRemoval(): Promise<StartResult> {
+		this.removalOwed = false;
+		const removed: string[] = [];
+		const result = await this.restartAdapter({
+			boundMs: this.pkg.turnLimitMs(),
+			whileStopped: () => this.removeOwed(removed),
+		});
+		this.settleRemovals(result, removed);
+		return result;
+	}
+
+	/** `whileStopped` work: every owed session's removal, the adapter stopped. */
+	private async removeOwed(removed: string[]): Promise<void> {
+		for (const sessionId of this.store.owed()) {
+			try {
+				await this.pkg.removeSession(sessionId);
+				removed.push(sessionId);
+			} catch {
+				this.counts.add("sessionRemovalsOwed");
+			}
+		}
+	}
+
+	private settleRemovals(result: StartResult, removed: readonly string[]): void {
+		if (!result.started) {
+			if (removed.length > 0) this.counts.add("sessionRemovalsOwed", removed.length);
+			return;
+		}
+		for (const sessionId of removed) {
+			try {
+				this.store.removed(sessionId);
+			} catch {
+				this.counts.add("sessionRemovalsOwed");
+			}
+		}
+	}
+
+	private async recheck(): Promise<CheckResult> {
+		if (!this.adapterRunning && !this.restarting) {
+			const result = await this.restartAdapter({ boundMs: this.pkg.turnLimitMs() });
+			return result.started
+				? { ok: true }
+				: result.reason === undefined
+					? { ok: false }
+					: { ok: false, reason: result.reason };
+		}
+		return standingChecks(this.pkg, this.instance());
+	}
+
+	/** Reports the instance not ready, unless it already stands so for that reason. */
+	reportFault(reason: NotReadyReason, cause?: DriftCause, hold = false): void {
+		if (this.readiness.reason === reason && !hold) return;
+		this.readiness.report(reason, cause, hold);
+	}
+
+	// ─── Sessions ───────────────────────────────────────────────────────────
+
+	/** What the ack can say before anything is opened, if it is known. */
+	knownState(conversationId: string, reset: boolean): "fresh" | "resumed" | undefined {
+		if (reset) return "fresh";
+		if (this.open.get(conversationId)?.isOpen === true) return "resumed";
+		return this.store.get(conversationId) === undefined ? "fresh" : undefined;
+	}
+
+	/**
+	 * The one function that opens a session for a conversation (requirement 4). The
+	 * system instructions are required and passed on every open (requirement 6).
+	 */
+	async openSession(
+		conversation: ConversationRef,
+		systemInstructions: SystemInstructions,
+		options: {
+			readonly reset: boolean;
+			readonly stats: TurnStats;
+			readonly abandoned?: Promise<void>;
+		},
+	): Promise<{ session: AcpSession; state: "fresh" | "resumed" }> {
+		// #3259: only `systemInstructions` makes the value, and it always carries the identity lines.
+		if (!isSystemInstructions(systemInstructions)) {
+			throw new TypeError("a session opens only with its system instructions");
+		}
+		await this.ensureAdapter();
+		const conversationId = conversation.conversationId;
+		const current = this.open.get(conversationId);
+		if (options.reset) {
+			if (current !== undefined) await this.closeSession(current);
+			const entry = this.store.get(conversationId);
+			if (entry !== undefined) this.owe(entry.sessionId, conversationId);
+			return this.createNew(conversation, systemInstructions, options.stats);
+		}
+		if (current?.isOpen === true) return { session: current, state: "resumed" };
+		const entry = this.store.get(conversationId);
+		if (entry === undefined) return this.createNew(conversation, systemInstructions, options.stats);
+		const capabilities = this.sessionCapabilities();
+		const how = isObject(capabilities.resume)
+			? "resume"
+			: this.agentCapabilities.loadSession === true
+				? "load"
+				: undefined;
+		if (how === undefined) {
+			this.owe(entry.sessionId, conversationId);
+			return this.createNew(conversation, systemInstructions, options.stats);
+		}
+		await this.ensureCapacity();
+		const opening = this.openGuarded(
+			how,
+			conversation,
+			systemInstructions,
+			options.stats,
+			entry.sessionId,
+		);
+		const outcome = await Promise.race([
+			opening.then(
+				(session) => ({ session }),
+				(error: unknown) => ({ error }),
+			),
+			...(options.abandoned === undefined
+				? []
+				: [options.abandoned.then(() => ({ abandoned: true as const }))]),
+		]);
+		if ("abandoned" in outcome) {
+			// The open's late answer is discarded: the session it named is closed and removed.
+			void opening.then(
+				(session) => {
+					void this.closeSession(session);
+					this.owe(session.sessionId, conversationId);
+				},
+				() => undefined,
+			);
+			this.owe(entry.sessionId, conversationId);
+			return this.createNew(conversation, systemInstructions, options.stats);
+		}
+		if ("session" in outcome) {
+			this.keepBlockHash(conversationId, outcome.session.blockHash);
+			return { session: outcome.session, state: "resumed" };
+		}
+		const error = outcome.error;
+		if (error instanceof TurnEnd) throw error;
+		if (error instanceof ConnectionClosed) throw new TurnEnd("agent_exited");
+		const kind = this.classify({ error: error instanceof RpcError ? error.payload : undefined });
+		if (kind === "not_signed_in" || kind === "sign_in_expired" || kind === "quota") {
+			// A sign-in failure never costs a conversation its history: the map is untouched.
+			throw new TurnEnd(FAILURE_ROWS[kind]);
+		}
+		this.owe(entry.sessionId, conversationId);
+		return this.createNew(conversation, systemInstructions, options.stats);
+	}
+
+	/** The block digest a resumed or loaded session now runs with, beside its entry; a write that fails costs nothing. */
+	private keepBlockHash(conversationId: string, blockHash: string): void {
+		try {
+			this.store.setBlockHash(conversationId, blockHash);
+		} catch {
+			// The digest is never needed to open a session again.
+		}
+	}
+
+	private owe(sessionId: string, conversationId: string): void {
+		try {
+			this.store.owe(sessionId, conversationId);
+		} catch (error) {
+			if (error instanceof DiskFull) throw new TurnEnd("disk_full");
+			throw error;
+		}
+		this.removalOwed = true;
+	}
+
+	private async createNew(
+		conversation: ConversationRef,
+		systemInstructions: SystemInstructions,
+		stats: TurnStats,
+	): Promise<{ session: AcpSession; state: "fresh" }> {
+		await this.ensureCapacity();
+		let session: AcpSession;
+		try {
+			session = await this.openGuarded("new", conversation, systemInstructions, stats);
+		} catch (error) {
+			if (error instanceof TurnEnd) throw error;
+			if (error instanceof ConnectionClosed) throw new TurnEnd("agent_exited");
+			const kind = this.classify({ error: error instanceof RpcError ? error.payload : undefined });
+			throw new TurnEnd(FAILURE_ROWS[kind]);
+		}
+		try {
+			this.store.set(conversation.conversationId, session.sessionId, systemInstructions.blockHash);
+		} catch (error) {
+			await this.closeSession(session);
+			throw new TurnEnd(error instanceof DiskFull ? "disk_full" : "harness_failure");
+		}
+		return { session, state: "fresh" };
+	}
+
+	/** At most `maxOpenSessions` open: the longest idle is closed; none idle is "too many sessions". */
+	private async ensureCapacity(): Promise<void> {
+		if (this.open.size < this.maxOpenSessions) return;
+		const idle = [...this.open.values()]
+			.filter((session) => !session.busy)
+			.sort((a, b) => a.lastUsed - b.lastUsed)[0];
+		if (idle === undefined) throw new TurnEnd("too_many_sessions");
+		await this.closeSession(idle);
+	}
+
+	/**
+	 * The ONE place a session is opened: `prepareFolder` first, then the open with the
+	 * instructions, then `confirmMode`, then `alignSession` (requirements 6, 20, 21, 32).
+	 */
+	private async openGuarded(
+		how: "new" | "resume" | "load",
+		conversation: ConversationRef,
+		systemInstructions: SystemInstructions,
+		stats: TurnStats,
+		sessionId?: string,
+	): Promise<AcpSession> {
+		await this.prepare(conversation.folder, stats);
+		const conn = this.conn;
+		if (conn === undefined) throw new TurnEnd("agent_exited");
+		const options: Record<string, unknown> = {
+			...this.pkg.sessionOptions(conversation, this.options.machine?.() ?? {}),
+		};
+		delete options.additionalDirectories;
+		// The seam is the core's to read, never the adapter's: it is not an ACP field.
+		const toolSeam = options.toolSeam;
+		delete options.toolSeam;
+		this.checkToolSeam(toolSeam);
+		const systemPrompt = {
+			mode: "append",
+			content: [{ type: "text", text: systemInstructions.text }],
+		};
+		const cwd = conversation.folder;
+		const tools = await this.attachTools(conversation.conversationId);
+		// With Uffici's tools the session holds exactly one server, ours: set after the
+		// package's options, so no package adds another (#3260 requirement 12).
+		const servers = tools === undefined ? {} : { mcpServers: [tools.served.entry] };
+		let answer: unknown;
+		try {
+			if (how === "new") {
+				answer = await conn.request("session/new", {
+					mcpServers: [],
+					...options,
+					...servers,
+					cwd,
+					systemPrompt,
+				});
+			} else if (how === "resume") {
+				answer = await conn.request("session/resume", {
+					mcpServers: [],
+					...options,
+					...servers,
+					sessionId,
+					cwd,
+					systemPrompt,
+				});
+			} else {
+				answer = await conn.request("session/load", {
+					mcpServers: [],
+					...options,
+					...servers,
+					sessionId,
+					cwd,
+					systemPrompt,
+				});
+			}
+		} catch (error) {
+			if (tools !== undefined) void tools.served.close().catch(() => undefined);
+			throw error;
+		}
+		stats.opens += 1;
+		const record = isObject(answer) ? answer : {};
+		const id = how === "new" ? record.sessionId : sessionId;
+		if (typeof id !== "string" || id === "") {
+			if (tools !== undefined) void tools.served.close().catch(() => undefined);
+			throw new TurnEnd("harness_failure");
+		}
+		const session = new AcpSession(
+			this,
+			id,
+			conversation,
+			{ modes: record.modes, configOptions: record.configOptions },
+			how === "new",
+			this.clock.now(),
+			systemInstructions.blockHash,
+		);
+		session.busy = true;
+		session.tools = tools;
+		session.toolsFresh = tools !== undefined;
+		this.open.set(conversation.conversationId, session);
+		if (!(await this.confirm(session, stats))) {
+			await this.closeSession(session);
+			throw new TurnEnd("mode_not_confirmed");
+		}
+		try {
+			await this.pkg.alignSession(session);
+		} catch (thrown) {
+			await this.closeSession(session);
+			throw faultEnd(thrown, "before_first_prompt");
+		}
+		return session;
+	}
+
+	private async prepare(folder: string, stats: TurnStats): Promise<void> {
+		let removed: number;
+		try {
+			removed = (await this.pkg.prepareFolder(folder)).removed;
+		} catch (thrown) {
+			throw faultEnd(thrown, "folder");
+		}
+		if (Number.isInteger(removed) && removed > 0) {
+			stats.folderEntriesRemoved += removed;
+			stats.counters.add("folderEntriesRemoved", removed);
+		}
+	}
+
+	private async confirm(session: AcpSession, stats: TurnStats): Promise<boolean> {
+		let confirmed = false;
+		try {
+			confirmed = (await this.pkg.confirmMode(session)).confirmed === true;
+		} catch {
+			confirmed = false;
+		}
+		if (confirmed) stats.modeConfirmed += 1;
+		return confirmed;
+	}
+
+	/** `beforeFirstPrompt`, once for a new session; a throw refuses the session (requirement 26). */
+	async beforeFirstPrompt(session: AcpSession): Promise<void> {
+		if (!session.isNew || session.firstPromptDone) return;
+		try {
+			await this.pkg.beforeFirstPrompt(session);
+		} catch (thrown) {
+			await this.closeSession(session);
+			throw faultEnd(thrown, "before_first_prompt");
+		}
+		session.firstPromptDone = true;
+	}
+
+	/** `checkBeforePrompt` (requirement 31): a throw is drift. */
+	async checkBeforePrompt(): Promise<boolean> {
+		try {
+			return (await this.pkg.checkBeforePrompt(this.instance())).restart === true;
+		} catch (thrown) {
+			throw faultEnd(thrown, "home");
+		}
+	}
+
+	async closeSession(session: AcpSession): Promise<void> {
+		if (this.open.get(session.conversation.conversationId) === session) {
+			this.open.delete(session.conversation.conversationId);
+		}
+		this.detachTools(session);
+		if (!session.isOpen) return;
+		session.isOpen = false;
+		const conn = this.conn;
+		if (conn === undefined) return;
+		if (!isObject(this.sessionCapabilities().close)) return;
+		try {
+			await conn.request("session/close", { sessionId: session.sessionId });
+		} catch {
+			// A close that fails leaves the session to the adapter; its entry stays.
+		}
+	}
+
+	/** Closes every session with no prompt for {@link IDLE_CLOSE_MS}; their map entries stay. */
+	async closeIdle(now: number): Promise<void> {
+		for (const session of [...this.open.values()]) {
+			if (!session.busy && now - session.lastUsed >= IDLE_CLOSE_MS)
+				await this.closeSession(session);
+		}
+	}
+
+	/** A `release` with no open request (requirement 24). */
+	async releaseConversation(conversationId: string): Promise<void> {
+		const session = this.open.get(conversationId);
+		if (session !== undefined) await this.closeSession(session);
+		const entry = this.store.get(conversationId);
+		if (entry === undefined) return;
+		try {
+			this.owe(entry.sessionId, conversationId);
+		} catch {
+			this.counts.add("sessionRemovalsOwed");
+			return;
+		}
+		await this.requestRemoval();
+	}
+
+	// ─── Prompts and turns ──────────────────────────────────────────────────
+
+	/** A capture for the session's next prompt. */
+	beginCapture(session: AcpSession, stats: TurnStats): TurnCapture {
+		const capture: TurnCapture = {
+			chunks: [],
+			parts: [],
+			infoUpdates: [],
+			tracker: new ActivityTracker(),
+			stats,
+			inPrompt: false,
+			approved: false,
+			standingFault: false,
+			cancelledByWire: false,
+		};
+		session.capture = capture;
+		return capture;
+	}
+
+	/**
+	 * The ONE place a prompt is sent: the Y4 gate, then `prepareFolder`, then
+	 * `confirmMode`, then `session/prompt` (requirements 20, 21, 30).
+	 */
+	async prompt(session: AcpSession, blocks: PromptBlocks, stats: TurnStats): Promise<PromptResult> {
+		// #3259: only `framePrompt` makes the blocks a prompt carries.
+		if (!isPromptBlocks(blocks)) throw new TypeError("a prompt carries only framed blocks");
+		const capture = session.capture;
+		if (capture === undefined) throw new Error("a prompt needs its capture");
+		while (this.gate !== undefined || this.restarting) {
+			await (this.gate?.released ?? this.restartDone);
+		}
+		if (!session.isOpen) throw new SessionGone();
+		await this.refreshTools(session);
+		await this.prepare(session.conversation.folder, stats);
+		if (!(await this.confirm(session, stats))) {
+			await this.closeSession(session);
+			throw new TurnEnd("mode_not_confirmed");
+		}
+		const conn = this.conn;
+		if (!session.isOpen || conn === undefined || this.gate !== undefined || this.restarting) {
+			throw new SessionGone();
+		}
+		capture.inPrompt = true;
+		this.inFlight += 1;
+		stats.prompts += 1;
+		session.lastUsed = this.clock.now();
+		try {
+			const answer = await conn.request("session/prompt", {
+				sessionId: session.sessionId,
+				prompt: blocks,
+			});
+			const stopReason = isObject(answer) ? answer.stopReason : undefined;
+			return { stopReason: typeof stopReason === "string" ? stopReason : "" };
+		} catch (error) {
+			if (error instanceof RpcError) return { error: error.payload };
+			return { exited: true };
+		} finally {
+			capture.inPrompt = false;
+			this.clock.clearTimeout(capture.killTimer);
+			session.lastUsed = this.clock.now();
+			session.firstPromptDone = true;
+			this.inFlight -= 1;
+			if (this.inFlight === 0) for (const wake of this.idleWaiters.splice(0)) wake();
+		}
+	}
+
+	/**
+	 * The ONE early end of a turn: `session/cancel` FIRST, then every pending request of
+	 * the session answered `cancelled` (an elicitation `cancel`), then `stopTurn`.
+	 * A prompt that has not returned {@link CANCEL_KILL_MS} later stops the adapter.
+	 */
+	async endTurn(session: AcpSession): Promise<void> {
+		this.conn?.notify("session/cancel", { sessionId: session.sessionId });
+		for (const [id, pending] of [...session.pending]) {
+			session.pending.delete(id);
+			if (pending.type === "permission") this.answerPermission(pending, null);
+			else pending.resolve({ action: "cancel" });
+		}
+		try {
+			await this.pkg.stopTurn(session);
+		} catch {
+			this.log.warn("acp.stop_turn_failed", { event: "acp.stop_turn_failed" });
+		}
+		const capture = session.capture;
+		if (capture?.inPrompt === true && capture.killTimer === undefined) {
+			capture.killTimer = this.clock.setTimeout(() => {
+				if (capture.inPrompt) void this.stopUnanswered();
+			}, CANCEL_KILL_MS);
+		}
+	}
+
+	/** Requirement 13's stop: a turn ignored its cancel. Every other prompt ends "agent process exited". */
+	private async stopUnanswered(): Promise<void> {
+		this.log.warn("acp.cancel_ignored", { event: "acp.cancel_ignored" });
+		await this.stopAdapter(true);
+	}
+
+	/** Prompts no new session's turn until a restart has started (Y4). */
+	private closeGate(): void {
+		if (this.gate !== undefined) return;
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		this.gate = { released, release };
+	}
+
+	// ─── What the agent sends ───────────────────────────────────────────────
+
+	private bySessionId(sessionId: unknown): AcpSession | undefined {
+		if (typeof sessionId !== "string") return undefined;
+		for (const session of this.open.values()) if (session.sessionId === sessionId) return session;
+		return undefined;
+	}
+
+	private incomingNotification(method: string, params: unknown): void {
+		if (method === "session/update") {
+			this.update(params);
+			return;
+		}
+		if (method === "elicitation/complete") return;
+		if (this.pkg.ignoredNotifications.includes(method)) return;
+		this.counts.add(`unknownMethods.${labelOf(method)}`);
+	}
+
+	private update(params: unknown): void {
+		const record = isObject(params) ? params : {};
+		const update = isObject(record.update) ? record.update : {};
+		const kind = labelOf(update.sessionUpdate);
+		const session = this.bySessionId(record.sessionId);
+		if (session === undefined) {
+			this.counts.add(`dropped.${kind}`);
+			return;
+		}
+		if (kind === "current_mode_update") {
+			const modes = isObject(session.modeState.modes) ? session.modeState.modes : {};
+			session.modeState = {
+				...session.modeState,
+				modes: { ...modes, currentModeId: update.currentModeId },
+			};
+			return;
+		}
+		if (kind === "config_option_update") {
+			session.modeState = { ...session.modeState, configOptions: update.configOptions };
+			return;
+		}
+		const capture = session.capture;
+		if (capture?.inPrompt !== true) {
+			this.counts.add(`dropped.${kind}`);
+			return;
+		}
+		if (kind === "session_info_update") {
+			capture.infoUpdates.push(update);
+			return;
+		}
+		if (kind === "agent_message_chunk") {
+			const content = isObject(update.content) ? update.content : {};
+			if (content.type === "text" && typeof content.text === "string") {
+				capture.chunks.push(content.text);
+				capture.parts.push(update);
+				return;
+			}
+		} else if (kind === "tool_call" || kind === "tool_call_update") {
+			let answer: ReturnType<HarnessPackage["activityKind"]> = null;
+			try {
+				answer = this.pkg.activityKind(update);
+			} catch {
+				answer = null;
+			}
+			if (typeof update.toolCallId === "string") capture.tracker.record(update.toolCallId, answer);
+			return;
+		}
+		capture.stats.counters.add(`dropped.${kind}`);
+	}
+
+	private async incomingRequest(method: string, params: unknown): Promise<unknown> {
+		const transport = this.options.tools?.transport;
+		if (transport?.handles?.(method) === true && transport.incoming !== undefined) {
+			return transport.incoming(params);
+		}
+		if (method === "session/request_permission") return this.permissionRequest(params);
+		if (method === "elicitation/create") return this.elicitation(params);
+		this.counts.add(`unknownMethods.${labelOf(method)}`);
+		throw new RpcError(METHOD_NOT_FOUND, "method not found");
+	}
+
+	private async elicitation(params: unknown): Promise<unknown> {
+		const record = isObject(params) ? params : {};
+		const session = this.bySessionId(record.sessionId);
+		const handler = this.options.questionHandler;
+		if (handler === undefined || session === undefined || record.mode === "url") {
+			return { action: "cancel" };
+		}
+		const id = this.nextPendingId++;
+		return new Promise((resolve) => {
+			session.pending.set(id, { type: "elicitation", resolve });
+			handler(session, params).then(
+				(answer) => {
+					if (!session.pending.delete(id)) return;
+					resolve(answer ?? { action: "cancel" });
+				},
+				() => {
+					if (session.pending.delete(id)) resolve({ action: "cancel" });
+				},
+			);
+		});
+	}
+
+	private nextPendingId = 1;
+
+	private async permissionRequest(params: unknown): Promise<unknown> {
+		const record = isObject(params) ? params : {};
+		const options = Array.isArray(record.options)
+			? record.options.filter(isObject).map((option) => ({
+					optionId: String(option.optionId),
+					name: String(option.name ?? ""),
+					kind: String(option.kind),
+				}))
+			: [];
+		const request: PermissionRequest = {
+			sessionId: String(record.sessionId),
+			toolCall: record.toolCall,
+			options,
+		};
+		const session = this.bySessionId(record.sessionId);
+		const id = this.nextPendingId++;
+		let resolve!: (value: unknown) => void;
+		const answered = new Promise<unknown>((done) => {
+			resolve = done;
+		});
+		const pending = { type: "permission" as const, request, resolve };
+		const capture = session?.capture;
+		// Outside a prompt, or in a turn the core already ended: `cancelled`, no second cancel.
+		if (
+			session === undefined ||
+			capture?.inPrompt !== true ||
+			capture.ended !== undefined ||
+			capture.relay !== undefined ||
+			capture.cancelledByWire
+		) {
+			this.answerPermission(pending, null);
+			return answered;
+		}
+		session.pending.set(id, pending);
+		void this.decide(session, capture, id, pending);
+		return answered;
+	}
+
+	private async decide(
+		session: AcpSession,
+		capture: TurnCapture,
+		id: number,
+		pending: Extract<Pending, { type: "permission" }>,
+	): Promise<void> {
+		let classified: ClassifiedPermission;
+		try {
+			classified = this.pkg.classifyPermissionRequest(pending.request);
+			if (!PERMISSION_KINDS.includes(classified.kind)) classified = { kind: "other" };
+		} catch {
+			classified = { kind: "other" };
+		}
+		if (classified.kind === "uffici_tool") {
+			const once = classified.onceOptionId;
+			if (
+				once !== undefined &&
+				pending.request.options.some(
+					(option) => option.optionId === once && option.kind === "allow_once",
+				)
+			) {
+				session.pending.delete(id);
+				this.answerPermission(pending, once);
+				return;
+			}
+			classified = { kind: "other" };
+		}
+		const kind = classified.kind as EndedKind;
+		const decision = await answerHarnessRequest(
+			{
+				pkg: this.pkg,
+				...(this.options.permissionPolicy === undefined
+					? {}
+					: { policy: this.options.permissionPolicy }),
+			},
+			session,
+			pending.request,
+			classified,
+		);
+		if (!session.pending.has(id)) return;
+		const counters = capture.stats.counters;
+		if ("driftReport" in decision && decision.driftReport) {
+			// Under `never` a request means a control failed: not ready AT ONCE, held (requirement 28).
+			capture.standingFault = true;
+			this.reportFault("drift", "permission_request", true);
+		}
+		switch (decision.act) {
+			case "allow_once":
+				session.pending.delete(id);
+				capture.approved = true;
+				this.closeGate();
+				this.answerPermission(pending, decision.optionId);
+				return;
+			case "decline":
+				session.pending.delete(id);
+				this.answerPermission(pending, decision.optionId);
+				counters.add(`declined.${kind}`);
+				return;
+			case "end_turn":
+				capture.ended ??= { row: "harness_request_ended", kind };
+				counters.add(`ended.${kind}`);
+				await this.endTurn(session);
+				return;
+			case "relay":
+				capture.relay ??= decision.relay;
+				await this.endTurn(session);
+				return;
+			default:
+				capture.ended ??= { row: "approvals_unavailable", kind };
+				counters.add(`ended.${kind}`);
+				await this.endTurn(session);
+		}
+	}
+
+	/**
+	 * The ONE sender of a permission answer. `null` answers `cancelled`. An option is
+	 * sent only when it is one of the request's and its kind is `allow_once` or
+	 * `reject_once`: an option that persists anything is never sent, on any path.
+	 */
+	answerPermission(
+		pending: { readonly request: PermissionRequest; readonly resolve: (value: unknown) => void },
+		optionId: string | null,
+	): boolean {
+		const option =
+			optionId === null
+				? undefined
+				: pending.request.options.find((candidate) => candidate.optionId === optionId);
+		if (option === undefined || (option.kind !== "allow_once" && option.kind !== "reject_once")) {
+			pending.resolve({ outcome: { outcome: "cancelled" } });
+			return optionId === null;
+		}
+		pending.resolve({ outcome: { outcome: "selected", optionId: option.optionId } });
+		return true;
+	}
+
+	/** A request a package makes through its session (requirement 22): never one of the core's own. */
+	async sessionSend(
+		session: AcpSession,
+		method: string,
+		params: Readonly<Record<string, AcpValue>>,
+	): Promise<AcpValue> {
+		if (RESERVED_METHODS.includes(method)) throw new Error(`the core sends ${method} itself`);
+		const conn = this.conn;
+		if (conn === undefined || !session.isOpen) throw new ConnectionClosed();
+		return conn.request(method, { ...params, sessionId: session.sessionId });
+	}
+
+	/** `classifyFailure`, failing closed: a throw is `other`. */
+	classify(turn: TurnOutcome): FailureKind {
+		return this.classifyOrNull(turn) ?? "other";
+	}
+
+	/** `classifyFailure` on a returned prompt: `null` only when the package vouches for the text. */
+	classifyOrNull(turn: TurnOutcome): FailureKind | null {
+		try {
+			return this.pkg.classifyFailure(turn);
+		} catch {
+			return "other";
+		}
+	}
+}
