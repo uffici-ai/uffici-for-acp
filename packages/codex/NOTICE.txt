@@ -1,6 +1,5 @@
 Nobody uses this instance for their own work. It answers for this agent only.
 Uffici overwrites its settings every time it starts.
-Its own memory is off. It remembers nothing from one conversation to the next yet.
 Its sessions and working folders stay on the machine, in the companion's folder, until a person deletes them.
 What it uses is billed to the account signed in on that machine.
 It cannot be pointed at a person's own installation.

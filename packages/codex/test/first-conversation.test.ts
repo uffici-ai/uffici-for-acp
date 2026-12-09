@@ -11,7 +11,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { createPlugin, OUTCOMES, type Plugin } from "@uffici-for-acp/core";
+import { AI_IDENTITY_LINES, createPlugin, OUTCOMES, type Plugin } from "@uffici-for-acp/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { until } from "../../core/test/support/acp-rig.ts";
@@ -29,6 +29,11 @@ let mock: RunningMock | undefined;
 let standIn: CompanionStandIn | undefined;
 let plugin: Plugin | undefined;
 const openers = new Map<string, unknown[]>();
+/** Every model request the stub made, its body parsed: what a provider would cache. */
+let modelRequests: Record<string, unknown>[] = [];
+/** The `memory.recall` answer by request id; nothing matched by default. */
+const recalls = new Map<string, Record<string, unknown>>();
+let workspaceDir = "";
 
 afterEach(async () => {
 	await plugin?.wire.close();
@@ -40,6 +45,8 @@ afterEach(async () => {
 	mock = undefined;
 	rig = undefined;
 	openers.clear();
+	recalls.clear();
+	modelRequests = [];
 });
 
 async function firstConversation(): Promise<CompanionStandIn> {
@@ -50,7 +57,15 @@ async function firstConversation(): Promise<CompanionStandIn> {
 		`import ${JSON.stringify(pathToFileURL(STUB_ADAPTER_PATH).href)};\n`,
 	);
 	const workspace = join(rig.root, "workspace");
-	mock = await startMock({ config: configFromEnv({}, TOOL_SHAPES_PATH), log: () => {} });
+	workspaceDir = workspace;
+	mock = await startMock({
+		config: configFromEnv({}, TOOL_SHAPES_PATH),
+		log: () => {},
+		onRequest: (_method, path, body) => {
+			if (path.endsWith("/responses"))
+				modelRequests.push(JSON.parse(body) as Record<string, unknown>);
+		},
+	});
 	standIn = await CompanionStandIn.start({
 		hello: { ...golden("hello-companion"), features: [...ALL_FEATURES], workspace },
 		respond: (frame, reply) => {
@@ -67,6 +82,10 @@ async function firstConversation(): Promise<CompanionStandIn> {
 			if (frame.type !== "call") return;
 			let payload: Record<string, unknown> = {};
 			if (frame.op === "tools.list") payload = { tools: [] };
+			if (frame.op === "memory.recall") {
+				const id = String((frame.payload as { requestId?: unknown }).requestId);
+				payload = recalls.get(id) ?? { hits: [], degraded: false };
+			}
 			if (frame.op === "files.folder") {
 				// The companion's conversation folder: a real folder in the workspace.
 				const id = String((frame.payload as { requestId?: unknown }).requestId);
@@ -97,15 +116,26 @@ async function firstConversation(): Promise<CompanionStandIn> {
 	return companion;
 }
 
-function brief(companion: CompanionStandIn, requestId: string, text: string): void {
+function brief(
+	companion: CompanionStandIn,
+	requestId: string,
+	text: string,
+	options: { conversationId?: string; attachments?: readonly Record<string, unknown>[] } = {},
+): void {
 	const shape = golden("brief");
 	const [entry] = shape.delta as Record<string, unknown>[];
-	const delta = [{ ...entry, text }];
+	const delta = [
+		{
+			...entry,
+			text,
+			...(options.attachments === undefined ? {} : { attachments: options.attachments }),
+		},
+	];
 	openers.set(requestId, delta);
 	companion.send({
 		...shape,
 		requestId,
-		conversationId: `conv_${requestId}`,
+		conversationId: options.conversationId ?? `conv_${requestId}`,
 		deadline: new Date(Date.now() + 300_000).toISOString(),
 		delta,
 	});
@@ -164,4 +194,61 @@ describe("the first conversation, on the model mock", () => {
 		},
 		60_000,
 	);
+});
+
+describe("the provider's prompt cache (#3262)", () => {
+	const FACT = "[fact-canary] The Lisbon invoice is due on Friday.";
+
+	/** The model requests of the turns, never the title's. */
+	const turns = () => modelRequests.filter((request) => request.text === undefined);
+
+	it("keeps the session, its instructions and the first turn whole when a later brief brings recall and a file", async () => {
+		const companion = await firstConversation();
+		brief(companion, "c1", "Can you check the Lisbon invoice?", { conversationId: "conv_cache" });
+		expect((await closed(companion, "c1")).done).toMatchObject({ outcome: "answered" });
+		const first = turns();
+		expect(first).toHaveLength(1);
+		const [turn1] = first as [Record<string, unknown>];
+		const turn1Bytes = JSON.stringify(turn1);
+
+		// The second brief: memory recalls a fact, and the companion prefetched a file.
+		recalls.set("c2", {
+			hits: [
+				{
+					urn: "urn:uffici:fact:00000000-0000-4000-8000-000000000001",
+					level: "conversation",
+					distance: 0.1,
+					text: FACT,
+					at: "2026-12-09T10:00:00Z",
+					source: { kind: "remembered" },
+				},
+			],
+			degraded: false,
+		});
+		writeFileSync(join(workspaceDir, "c1", "att1-report.pdf"), "%PDF-1.7 the report");
+		brief(companion, "c2", "And the report I attached?", {
+			conversationId: "conv_cache",
+			attachments: [{ id: "att1", name: "report.pdf", ref: "r1", localPath: "att1-report.pdf" }],
+		});
+		expect((await closed(companion, "c2")).done).toMatchObject({ outcome: "answered" });
+		const all = turns();
+		expect(all).toHaveLength(2);
+		const [again, turn2] = all as [Record<string, unknown>, Record<string, unknown>];
+
+		// The first request is what was sent: nothing rewrote it.
+		expect(JSON.stringify(again)).toBe(turn1Bytes);
+		// The session's instructions are the same bytes, and hold neither the fact nor the file.
+		expect(turn2.instructions).toBe(turn1.instructions);
+		expect(String(turn1.instructions)).toContain(AI_IDENTITY_LINES[0]);
+		expect(String(turn2.instructions)).not.toContain("fact-canary");
+		expect(String(turn2.instructions)).not.toContain("att1-report.pdf");
+		// The same session: the second turn's input is the first's, with the new prompt after it.
+		const input1 = turn1.input as unknown[];
+		const input2 = turn2.input as unknown[];
+		expect(input2.slice(0, input1.length)).toEqual(input1);
+		expect(JSON.stringify(input1)).not.toContain("fact-canary");
+		const added = JSON.stringify(input2.slice(input1.length));
+		expect(added).toContain("fact-canary");
+		expect(added).toContain("att1-report.pdf");
+	}, 60_000);
 });

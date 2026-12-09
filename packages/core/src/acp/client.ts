@@ -19,6 +19,7 @@ import {
 	type Instance,
 	InstanceNotReady,
 	type MachineFacts,
+	type MappedQuestion,
 	type NotReadyReason,
 	PERMISSION_KINDS,
 	type PermissionRequest,
@@ -144,6 +145,8 @@ export interface TurnCapture {
 	ended?: { readonly row: RowId; readonly kind?: EndedKind };
 	/** `end_turn` with `relay`: no sentence, one follow-up prompt. */
 	relay?: string;
+	/** The harness asked the person this: the turn ends with the card (#3262). */
+	question?: MappedQuestion;
 	/** An `allow_once` was sent in this turn (Y4). */
 	approved: boolean;
 	/** A request under `never` reached the package's path: a standing drift fault. */
@@ -198,11 +201,8 @@ export class AcpSession implements HarnessSession {
 	}
 }
 
-/** A question handler (#3262): answers an elicitation, or `undefined` to leave it. */
-export type QuestionHandler = (
-	session: HarnessSession,
-	elicitation: AcpValue,
-) => Promise<AcpValue | undefined>;
+/** A question handler (#3262): the package's reading of a form, or `undefined` when it is no question. */
+export type QuestionHandler = (elicitation: AcpValue) => MappedQuestion | undefined;
 
 export interface AcpClientOptions {
 	readonly pkg: HarnessPackage;
@@ -1278,25 +1278,41 @@ export class AcpClient {
 		throw new RpcError(METHOD_NOT_FOUND, "method not found");
 	}
 
+	/**
+	 * A form the adapter asks the person to fill (#3262 requirements 11 and 13). A question
+	 * the package maps ends the turn with its card: `endTurn` sends `session/cancel` FIRST,
+	 * then answers this form `cancel` with every other pending request. One it does not map
+	 * is answered `cancel` and counted, and the turn goes on. 🔴 Never declined, never
+	 * answered empty, never held.
+	 */
 	private async elicitation(params: unknown): Promise<unknown> {
 		const record = isObject(params) ? params : {};
 		const session = this.bySessionId(record.sessionId);
 		const handler = this.options.questionHandler;
-		if (handler === undefined || session === undefined || record.mode === "url") {
+		const capture = session?.capture;
+		if (
+			handler === undefined ||
+			session === undefined ||
+			record.mode === "url" ||
+			capture?.inPrompt !== true ||
+			capture.ended !== undefined ||
+			capture.relay !== undefined ||
+			capture.cancelledByWire
+		) {
+			return { action: "cancel" };
+		}
+		const question = handler(params as AcpValue);
+		if (question === undefined) {
+			capture.stats.counters.add("elicitations.unmapped");
 			return { action: "cancel" };
 		}
 		const id = this.nextPendingId++;
 		return new Promise((resolve) => {
 			session.pending.set(id, { type: "elicitation", resolve });
-			handler(session, params).then(
-				(answer) => {
-					if (!session.pending.delete(id)) return;
-					resolve(answer ?? { action: "cancel" });
-				},
-				() => {
-					if (session.pending.delete(id)) resolve({ action: "cancel" });
-				},
-			);
+			capture.question = question;
+			capture.ended = { row: "question_sent" };
+			capture.stats.counters.add("questions");
+			void this.endTurn(session);
 		});
 	}
 

@@ -53,6 +53,7 @@ import {
 	pluginDirectory,
 	programPath,
 } from "./program.ts";
+import { mapQuestion } from "./questions.ts";
 import { answerUnexpectedRequest, classifyPermissionRequest } from "./requests.ts";
 import { sandboxCheck } from "./sandbox-check.ts";
 import { sessionOptions } from "./session-options.ts";
@@ -181,8 +182,7 @@ export function createCodexPackage(options: HomeOptions) {
 			return buildLimitsHint(inForce);
 		},
 		reservedPromptPrefixes: RESERVED_PROMPT_PREFIXES,
-		// A question is #3262's: until it lands, no elicitation becomes one.
-		mapQuestion: (_elicitation: Elicitation) => undefined,
+		mapQuestion: (elicitation: Elicitation) => mapQuestion(elicitation),
 		// #3421 owns the harness's own redaction; until it lands a line passes as the core redacted it.
 		logLineFilter: (entry: LogEntry) => entry,
 	} satisfies HarnessPackage;

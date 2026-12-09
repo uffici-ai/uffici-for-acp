@@ -206,6 +206,8 @@ export interface MappedQuestion {
 	readonly prompt: string;
 	readonly choices: readonly string[];
 	readonly multiSelect: boolean;
+	/** A form's other questions, each by its prompt: lines of the same post, never cards. */
+	readonly otherPrompts?: readonly string[];
 }
 
 /** A log entry on its way out, before the package's own redaction. */

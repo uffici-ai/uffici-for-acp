@@ -26,6 +26,7 @@ export const RESULT_PAYLOADS: Readonly<Record<string, Record<string, unknown>>> 
 	"logs.push": { accepted: 1 },
 	"tools.list": { tools: [] },
 	"files.folder": { path: "/home/agent/.uffici/workspace/conversations/c" },
+	"memory.recall": { hits: [], degraded: false },
 };
 
 export const WALL_START = Date.parse("2026-12-05T10:00:00Z");
@@ -48,6 +49,11 @@ export interface RigOptions {
 	readonly client?: Partial<WireClientOptions>;
 	/** A payload for a call, by op; `undefined` takes the default. */
 	readonly payloadFor?: (op: string, payload: unknown) => Record<string, unknown> | undefined;
+	/** An error answer for a call, by op; `undefined` answers with a payload. */
+	readonly errorFor?: (
+		op: string,
+		payload: unknown,
+	) => { readonly class: string; readonly instruction: string } | undefined;
 	/** Start the client's connect; on by default. */
 	readonly connect?: boolean;
 	/**
@@ -130,13 +136,18 @@ export class Rig {
 		}
 		if (frame.type !== "call") return;
 		const op = frame.op as string;
+		const error = this.options.errorFor?.(op, frame.payload);
 		const send = () =>
-			reply({
-				v: 1,
-				type: "result",
-				callId: frame.callId,
-				payload: this.options.payloadFor?.(op, frame.payload) ?? RESULT_PAYLOADS[op] ?? {},
-			});
+			reply(
+				error !== undefined
+					? { v: 1, type: "result", callId: frame.callId, error }
+					: {
+							v: 1,
+							type: "result",
+							callId: frame.callId,
+							payload: this.options.payloadFor?.(op, frame.payload) ?? RESULT_PAYLOADS[op] ?? {},
+						},
+			);
 		if (this.options.hold?.includes(op)) {
 			this.held.push({ callId: frame.callId as string, op });
 			this.pendingReplies.push(send);

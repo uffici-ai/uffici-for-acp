@@ -18,10 +18,10 @@
  */
 
 import { writeSync } from "node:fs";
-
 import { AcpClient } from "./acp/client.ts";
 import { TurnRunner } from "./acp/turns.ts";
 import { instanceFrom } from "./entry.ts";
+import { registerFileTools } from "./files/tools.ts";
 import type {
 	AgentEnvironment,
 	HarnessPackage,
@@ -29,6 +29,8 @@ import type {
 	MachineFacts,
 } from "./harness-package.ts";
 import { openLocalLog } from "./log/local-file.ts";
+import { registerMemoryTools } from "./memory/tools.ts";
+import { questionHandlerFor } from "./questions.ts";
 import { SessionStore } from "./sessions/store.ts";
 import { AcpTransport } from "./tools/acp-transport.ts";
 import type { ToolTransport } from "./tools/transport.ts";
@@ -136,7 +138,12 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 		wire,
 		machine: () => facts,
 		tools: { transport, wire, ledger: wire.ledger },
+		// Registered, so the client advertises the form elicitation (#3262 requirement 10).
+		questionHandler: questionHandlerFor(pkg),
 	});
+	// The memory and file tools' handlers replace the "not available" ones (#3262).
+	registerMemoryTools();
+	registerFileTools(pkg);
 	const runner = new TurnRunner({ wire, client, pkg, clock });
 	runner.attach();
 

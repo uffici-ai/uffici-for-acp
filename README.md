@@ -39,6 +39,15 @@ it in with. Uffici never reads, holds or passes that sign-in.
   partial text is never posted as the agent's answer.
 - The agent's Uffici tools — the platform's built-in tools the organization allows
   for that agent — under the same permissions as for any agent.
+- Uffici's memory: before each answer the plugin recalls what the organization's
+  memory holds for the person's message, and the agent can recall, remember, forget
+  and look back on facts with its memory tools. The instance's own memory stays off.
+- Files: a conversation's files are fetched into its working folder before the
+  answer, and the agent can download others, save a file in Uffici Files and attach
+  up to 20 files to its reply. A file in a folder the instance keeps for its own
+  settings, repositories or credentials is never sent or received.
+- Questions: when the instance asks the person something, the agent posts the
+  question with its choices and ends its turn; the person's answer starts the next.
 
 Not yet:
 
@@ -46,8 +55,6 @@ Not yet:
   settings yet, and the instance runs the defaults.
 - **Approvals.** Nothing asks a person before a command runs; a command that needs more
   than its confinement is refused.
-- **Memory and files.** The plugin's own memory and file tools answer that they are
-  not available yet.
 - **Removing a deleted conversation's local session.** Its session and working folder
   stay on the machine, in the companion's folder, until a person deletes them.
 - **Signing in through `uffici sign-in`.** You sign the instance in with Codex's own

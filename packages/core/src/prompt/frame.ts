@@ -33,6 +33,19 @@ export interface AttachmentRef {
 	readonly size?: number;
 }
 
+/** A file the companion already put in the conversation's folder: its path there, name and size. */
+export interface ReachableFile {
+	readonly path: string;
+	readonly name: string;
+	readonly size: number;
+}
+
+/** A file of the delta that is not in the folder: fetched with `uffici_download` by its id. */
+export interface NotFetchedFile {
+	readonly id: string;
+	readonly name: string;
+}
+
 /** A participant's message: a member, a correspondent or another agent. */
 export interface ParticipantPart {
 	readonly kind: "member" | "correspondent" | "agent";
@@ -55,8 +68,16 @@ export type PromptPart =
 	| { readonly kind: "context_change"; readonly block: string }
 	/** What memory recalled (#3262). */
 	| { readonly kind: "recall"; readonly text: string }
-	/** Files the turn can reach (#3262). */
-	| { readonly kind: "attachments"; readonly files: readonly AttachmentRef[] }
+	/** Files the turn can reach in its folder, and the ones it must fetch (#3262). */
+	| {
+			readonly kind: "attachments";
+			readonly files: readonly ReachableFile[];
+			readonly notFetched?: readonly NotFetchedFile[];
+			/** Written under a name the harness keeps for itself: never fetched, never downloadable. */
+			readonly withheld?: readonly NotFetchedFile[];
+			/** How many more files the delta carried than the part names. */
+			readonly more?: number;
+	  }
 	/** A person's answer to a harness approval, the relay carried verbatim (#3418). */
 	| { readonly kind: "approval"; readonly relay: string }
 	/** A sentence the plugin itself writes. */
@@ -204,6 +225,45 @@ function openerLines(entry: unknown): string[] {
 	return [(part as { text: string }).text];
 }
 
+/** Heads the files already in the conversation's folder. */
+export const FILES_IN_FOLDER_LINE =
+	"These files of the conversation are in your working folder (path, name, size in bytes):";
+/** Heads the files that are not. */
+export const FILES_NOT_FETCHED_LINE =
+	"These files of the conversation were not fetched; download one with uffici_download and its attachmentId:";
+
+/** Heads the files whose names the agent's own program keeps for itself. */
+export const FILES_WITHHELD_LINE =
+	"These files of the conversation cannot be fetched into your working folder, because the place they would go is kept by your own program; tell the person if you need one:";
+
+/** Ends a part that names fewer files than the conversation's message carried. */
+export function filesMoreLine(more: number): string {
+	return `There are ${more} more files on the message, not listed here.`;
+}
+
+function attachmentsBody(
+	files: readonly ReachableFile[],
+	notFetched: readonly NotFetchedFile[],
+	withheld: readonly NotFetchedFile[],
+	more: number,
+): string {
+	const lines: string[] = [];
+	if (files.length > 0) {
+		lines.push(FILES_IN_FOLDER_LINE);
+		for (const file of files) lines.push(`- ${file.path} (${flat(file.name)}, ${file.size})`);
+	}
+	if (notFetched.length > 0) {
+		lines.push(FILES_NOT_FETCHED_LINE);
+		for (const file of notFetched) lines.push(`- attachmentId ${file.id} (${flat(file.name)})`);
+	}
+	if (withheld.length > 0) {
+		lines.push(FILES_WITHHELD_LINE);
+		for (const file of withheld) lines.push(`- ${flat(file.name)}`);
+	}
+	if (more > 0) lines.push(filesMoreLine(more));
+	return lines.join("\n");
+}
+
 /** A part's text, inside its fence. The switch is exhaustive: a new kind fails the build. */
 function body(part: PromptPart): string {
 	switch (part.kind) {
@@ -227,7 +287,12 @@ function body(part: PromptPart): string {
 		case "context_change":
 			return part.block === "" ? CONTEXT_CLEARED_LINE : `${CONTEXT_CHANGE_LINE}\n${part.block}`;
 		case "attachments":
-			return attachmentLines(part.files).join("\n");
+			return attachmentsBody(
+				part.files,
+				part.notFetched ?? [],
+				part.withheld ?? [],
+				typeof part.more === "number" && part.more > 0 ? part.more : 0,
+			);
 		case "approval":
 			return part.relay;
 		default: {

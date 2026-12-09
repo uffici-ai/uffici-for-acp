@@ -225,10 +225,13 @@ describe("uffici-plugin.json", () => {
 		]);
 	});
 
-	it("names a notice the package ships: six sentences, one per line", () => {
-		// The wording itself is held equal to the portal's at the source.
+	it("names a notice the package ships: one warning per line, none empty", () => {
+		// The wording and its lines are held equal to the portal's at the source; how many
+		// lines there are is whatever the platform's warnings are, so no count is pinned here.
 		const text = readFileSync(new URL(`../${manifest.notice}`, import.meta.url), "utf8");
 		expect(text.endsWith("\n")).toBe(true);
-		expect(text.trimEnd().split("\n")).toHaveLength(6);
+		const lines = text.trimEnd().split("\n");
+		expect(lines.length).toBeGreaterThan(0);
+		for (const line of lines) expect(line).toMatch(/^\S.*\.$/);
 	});
 });

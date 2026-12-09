@@ -311,7 +311,11 @@ describe("framePrompt", () => {
 			{ kind: "context_change", block: "THE-BLOCK" },
 			{ kind: "context_change", block: "" },
 			{ kind: "recall", text: "recalled" },
-			{ kind: "attachments", files: [{ name: "a.pdf", size: 12 }, { name: "b.png" }] },
+			{
+				kind: "attachments",
+				files: [{ path: "a1-a.pdf", name: "a.pdf", size: 12 }],
+				notFetched: [{ id: "b2", name: "b.png" }],
+			},
 			{ kind: "approval", relay: "The person said: not now." },
 			{ kind: "notice", text: "a notice" },
 			{ kind: "platform", text: "a platform line" },
@@ -324,7 +328,8 @@ describe("framePrompt", () => {
 		expect(texts[0]).toContain("Smith (@smith) (agent): I will take a look.");
 		expect(texts[1]).toContain("THE-BLOCK");
 		expect(texts[2]).toContain("no longer apply");
-		expect(texts[4]).toContain("[attachment] a.pdf (12 bytes)\n[attachment] b.png");
+		expect(texts[4]).toContain("- a1-a.pdf (a.pdf, 12)");
+		expect(texts[4]).toContain("- attachmentId b2 (b.png)");
 		expect(texts[5]).toContain("The person said: not now.");
 		expect(texts[8]).toContain("Rui:\nolá\n[attachment] c.jpg");
 		expect(texts[9]).toContain("uffici-part:agent:");
@@ -450,7 +455,10 @@ describe("framePrompt, as a property", () => {
 			case "opener":
 				return { part: { kind, entries: [] }, verbatim: undefined };
 			case "attachments":
-				return { part: { kind, files: [{ name: "f.txt" }] }, verbatim: undefined };
+				return {
+					part: { kind, files: [{ path: "f1-f.txt", name: "f.txt", size: 1 }] },
+					verbatim: undefined,
+				};
 		}
 	}
 
