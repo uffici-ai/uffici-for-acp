@@ -46,7 +46,12 @@ export interface ReadinessWire {
 /** The start checks' answer. */
 export type CheckResult =
 	| { readonly ok: true }
-	| { readonly ok: false; readonly reason: NotReadyReason; readonly cause?: DriftCause }
+	| {
+			readonly ok: false;
+			readonly reason: NotReadyReason;
+			readonly cause?: DriftCause;
+			readonly detail?: string;
+	  }
 	/** A start that failed with no reason of the closed list: nothing is reported. */
 	| { readonly ok: false; readonly reason?: undefined };
 
@@ -54,13 +59,27 @@ export type CheckResult =
 export async function runCheck<T>(
 	work: () => Promise<T>,
 	cause: DriftCause,
-): Promise<{ ok: true; value: T } | { ok: false; reason: NotReadyReason; cause?: DriftCause }> {
+): Promise<
+	| { ok: true; value: T }
+	| { ok: false; reason: NotReadyReason; cause?: DriftCause; detail?: string }
+> {
 	try {
 		return { ok: true, value: await work() };
 	} catch (thrown) {
 		const reason = reasonFor({ thrown });
-		return reason === "drift" ? { ok: false, reason, cause } : { ok: false, reason };
+		const detail = detailOf(thrown);
+		return {
+			ok: false,
+			reason,
+			...(reason === "drift" ? { cause } : {}),
+			...(detail === undefined ? {} : { detail }),
+		};
 	}
+}
+
+/** A thrown fault's detail (#3515), when it is an `InstanceNotReady` that named one. */
+export function detailOf(thrown: unknown): string | undefined {
+	return thrown instanceof InstanceNotReady ? thrown.detail : undefined;
 }
 
 /** `detectDrift`, `signInState` and `sandboxCheck`: the re-check's three, and the tail of the start checks. */
@@ -82,6 +101,8 @@ export async function standingChecks(
 export class Readiness {
 	/** The reason the instance stands not ready for, or none. */
 	private standingReason: NotReadyReason | undefined;
+	/** The standing fault's detail (#3515): a changed detail under one reason is reported too. */
+	private standingDetail: string | undefined;
 	/** A fault the re-check does not clear (requirement 28, 30): only a restart's passing checks do. */
 	private held = false;
 	private timer: unknown;
@@ -105,6 +126,7 @@ export class Readiness {
 	/** The instance can answer. */
 	markReady(): void {
 		this.standingReason = undefined;
+		this.standingDetail = undefined;
 		this.held = false;
 		this.clock.clearTimeout(this.timer);
 		this.timer = undefined;
@@ -116,15 +138,21 @@ export class Readiness {
 	 * Reports the instance not ready for `reason`. `hold` makes it a standing fault the
 	 * re-check does not clear.
 	 */
-	report(reason: NotReadyReason, cause?: DriftCause, hold = false): void {
+	report(reason: NotReadyReason, cause?: DriftCause, hold = false, detail?: string): void {
 		if (hold) this.held = true;
 		this.standingReason = reason;
+		this.standingDetail = detail;
 		this.wire.log.warn("instance_not_ready", {
 			event: "instance_not_ready",
 			reason,
 			...(reason === "drift" && cause !== undefined ? { cause } : {}),
+			...(detail === undefined ? {} : { kind: detail }),
 		});
-		void this.wire.reportStatus({ ready: false, reason });
+		void this.wire.reportStatus({
+			ready: false,
+			reason,
+			...(detail === undefined ? {} : { detail }),
+		});
 		this.arm();
 	}
 
@@ -152,8 +180,12 @@ export class Readiness {
 			this.markReady();
 			return;
 		}
-		if (!result.ok && result.reason !== undefined && result.reason !== this.standingReason) {
-			this.report(result.reason, result.cause);
+		if (
+			!result.ok &&
+			result.reason !== undefined &&
+			(result.reason !== this.standingReason || result.detail !== this.standingDetail)
+		) {
+			this.report(result.reason, result.cause, false, result.detail);
 			return;
 		}
 		this.arm();

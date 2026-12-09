@@ -256,13 +256,58 @@ describe("start", () => {
 		for (const name of left) expect(existsSync(join(codexHome, name))).toBe(true);
 	});
 
+	it("starts, restarts and re-checks the home a SIGNED-IN Codex leaves after real turns, with no drift (#3515)", async () => {
+		const made = await rig();
+		const options = rigOptions(made);
+		layoutHome(made.instance, options);
+		await start(made.instance, ENV, {}, options);
+		const { codexHome } = homePaths(made.instance);
+		// What the first real install's home held after six answered conversations, by name.
+		const files = [
+			"auth.json",
+			"auth.lock",
+			".sandbox_migration",
+			"session_index.jsonl",
+			"session_index.jsonl.lock",
+			"models_cache.json",
+			"installation_id",
+			"version.json",
+			".login.lock",
+		];
+		for (const name of files) writeFileSync(join(codexHome, name), "x");
+		for (const store of HOME_OWN_NAMES.filter((name) => name.endsWith(".sqlite"))) {
+			writeFileSync(join(codexHome, store), "x");
+			writeFileSync(join(codexHome, `${store}-wal`), "x");
+			writeFileSync(join(codexHome, `${store}-shm`), "x");
+		}
+		for (const [dir, file] of [
+			["sessions/2026/12/09", "rollout.jsonl"],
+			["cache", "entry"],
+			["log", "codex-tui.log"],
+			["thread-writer-locks", "lock"],
+			["shell_snapshots", "snapshot.sh"],
+			["tmp", "scratch"],
+		] as const) {
+			mkdirSync(join(codexHome, dir), { recursive: true });
+			writeFileSync(join(codexHome, dir, file), "x");
+		}
+		expect(await detectDrift(made.instance, options)).toEqual([]);
+		await start(made.instance, ENV, {}, options);
+		expect(await detectDrift(made.instance, options)).toEqual([]);
+		await start(made.instance, ENV, {}, options);
+		for (const name of files) expect(existsSync(join(codexHome, name))).toBe(true);
+		expect(readFileSync(join(codexHome, "log", "codex-tui.log"), "utf8")).toBe("x");
+	});
+
 	it("refuses a name in neither list, as drift it cannot repair", async () => {
 		const made = await rig();
 		const options = rigOptions(made);
 		layoutHome(made.instance, options);
 		writeFileSync(join(homePaths(made.instance).codexHome, "surprise.toml"), "x");
-		await expect(detectDrift(made.instance, options)).rejects.toMatchObject({ reason: "drift" });
-		await expect(start(made.instance, ENV, {}, options)).rejects.toMatchObject({ reason: "drift" });
+		// It names the kind for the doctor (#3515), never the name.
+		const refused = { reason: "drift", detail: "unknown_file" };
+		await expect(detectDrift(made.instance, options)).rejects.toMatchObject(refused);
+		await expect(start(made.instance, ENV, {}, options)).rejects.toMatchObject(refused);
 	});
 
 	it("refuses a changed program, a missing program, a missing record and a missing adapter", async () => {

@@ -15,6 +15,7 @@ export const ALL_FEATURES = [
 	"files",
 	"conversationFolders",
 	"statusReport",
+	"statusDetail",
 	"rerun",
 	"memory",
 	"question",

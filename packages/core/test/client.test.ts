@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { INSTRUCTIONS } from "../src/call-instructions.ts";
@@ -22,6 +23,7 @@ import { LEDGER_FILE } from "../src/wire/ledger.ts";
 import { ALL_FEATURES, Rig, until } from "./support/client-rig.ts";
 import { CompanionStandIn, FIXTURE_TOKEN, golden } from "./support/companion-stand-in.ts";
 import { testPackage } from "./support/test-package.ts";
+import { WIRE_DIR } from "./support/wire-contract.ts";
 
 let rigs: Rig[] = [];
 async function rig(options: Parameters<typeof Rig.start>[0] = {}): Promise<Rig> {
@@ -115,6 +117,34 @@ describe("WireClient — ready and the not-ready report", () => {
 		expect(reports().at(-1)?.payload).toEqual({ ready: true });
 		r.client.ready();
 		await r.standIn.until(() => r.sent("ready").length === 1);
+	});
+
+	it("sends a not-ready report's detail, and a changed detail again (#3515)", async () => {
+		const r = await rig();
+		const reports = () => r.sent("call").filter((frame) => frame.op === "status.report");
+		await r.client.reportStatus({ ready: false, reason: "drift", detail: "unknown_file" });
+		await r.client.reportStatus({ ready: false, reason: "drift", detail: "config_hash" });
+		expect(reports().map((frame) => frame.payload)).toEqual([
+			{ ready: false, reason: "drift", detail: "unknown_file" },
+			{ ready: false, reason: "drift", detail: "config_hash" },
+		]);
+	});
+
+	it("never sends detail to a companion without statusDetail: an older one refuses the report (#3515 review)", async () => {
+		const r = await rig({ features: ALL_FEATURES.filter((feature) => feature !== "statusDetail") });
+		const reports = () => r.sent("call").filter((frame) => frame.op === "status.report");
+		await r.client.reportStatus({ ready: false, reason: "drift", detail: "unknown_file" });
+		expect(reports().map((frame) => frame.payload)).toEqual([{ ready: false, reason: "drift" }]);
+		// An older companion's schema is this one without `detail`: the report as sent is
+		// accepted there, where the same report with `detail` is refused.
+		const schema = JSON.parse(
+			readFileSync(join(WIRE_DIR, "ops", "status.report.request.schema.json"), "utf8"),
+		) as { properties: Record<string, unknown>; else: unknown };
+		delete schema.properties.detail;
+		schema.else = { not: { required: ["reason"] } };
+		const older = new Ajv2020({ strict: false }).compile(schema);
+		expect(older(reports()[0]?.payload)).toBe(true);
+		expect(older({ ready: false, reason: "drift", detail: "unknown_file" })).toBe(false);
 	});
 
 	it("never sends status.report to a companion without statusReport", async () => {

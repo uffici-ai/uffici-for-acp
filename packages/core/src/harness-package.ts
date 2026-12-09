@@ -65,13 +65,27 @@ export type SandboxVerdict = "ok" | "cannot_start" | "does_not_confine";
  */
 export class InstanceNotReady extends Error {
 	readonly reason: NotReadyReason;
+	/**
+	 * Which part of the instance is at fault, as one word of the package's own closed
+	 * vocabulary (#3515): reported to the companion for `uffici doctor` and logged.
+	 * Never a file name, a path or a person's text.
+	 */
+	readonly detail: string | undefined;
 
-	constructor(reason: NotReadyReason, message = `the instance is not ready: ${reason}`) {
+	constructor(
+		reason: NotReadyReason,
+		message = `the instance is not ready: ${reason}`,
+		detail?: string,
+	) {
 		super(message);
 		this.name = "InstanceNotReady";
 		this.reason = reason;
+		this.detail = detail !== undefined && DETAIL_PATTERN.test(detail) ? detail : undefined;
 	}
 }
+
+/** The shape of a fault's detail, the wire's: one lower-case word. */
+export const DETAIL_PATTERN = /^[a-z][a-z_]{0,31}$/;
 
 // ─── What the members receive ───────────────────────────────────────────────
 

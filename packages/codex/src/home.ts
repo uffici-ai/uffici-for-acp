@@ -16,6 +16,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -67,7 +68,7 @@ export const MOCK_PROVIDER_ID = "uffici-mock";
 
 /** The sentence a start ends with for drift the package cannot repair. */
 export const UNREPAIRABLE_DRIFT_SENTENCE =
-	"This agent's instance holds something setup did not put there. Run setup again.";
+	"This agent's instance holds something setup did not put there. Run setup again: it moves what does not belong aside.";
 
 /** What the home's members need beyond the instance: where the plugin is, and the machine. */
 export interface HomeOptions {
@@ -275,6 +276,38 @@ function removeEntry(path: string): void {
 	else rmSync(path, { recursive: true, force: true });
 }
 
+/** In the data directory: where setup moves what it found in the Codex home in neither list (#3515). */
+export const SET_ASIDE_DIR = "set-aside";
+
+/**
+ * Setup's repair of the one drift a start cannot repair (#3515): every top-level name of
+ * the Codex home in neither closed list is MOVED — never deleted — into the data
+ * directory's `set-aside/<time>/`, out of Codex's reach. Answers the names moved and the
+ * names that could not be moved: those stay, and the start still refuses them.
+ */
+export function setAsideUnknown(
+	instance: Pick<Instance, "home" | "dataDir">,
+	now: Date = new Date(),
+	move: (from: string, to: string) => void = renameSync,
+): { moved: string[]; stuck: string[] } {
+	const { codexHome } = homePaths(instance);
+	const unknown = entries(codexHome).filter((name) => homeEntryVerdict(name).kind === "unknown");
+	if (unknown.length === 0) return { moved: [], stuck: [] };
+	const target = join(instance.dataDir, SET_ASIDE_DIR, now.toISOString().replace(/[:.]/g, "-"));
+	mkdirSync(target, { recursive: true, mode: 0o700 });
+	const moved: string[] = [];
+	const stuck: string[] = [];
+	for (const name of unknown) {
+		try {
+			move(join(codexHome, name), join(target, name));
+			moved.push(name);
+		} catch {
+			stuck.push(name);
+		}
+	}
+	return { moved, stuck };
+}
+
 /** One running drift kind as `drift.json` keeps it. */
 export interface RecordedDrift {
 	readonly kind: DriftKind;
@@ -342,23 +375,24 @@ async function unrepairable(instance: Instance, options: HomeOptions): Promise<v
 		throw new InstanceNotReady("machine_policy", MACHINE_POLICY_SENTENCE);
 	}
 	if ((await programState(options.pluginDir, options.system, options.arch)) !== "ok") {
-		throw new InstanceNotReady("drift", PROGRAM_CHANGED_SENTENCE);
+		throw new InstanceNotReady("drift", PROGRAM_CHANGED_SENTENCE, "program_changed");
 	}
 	if (!existsSync(adapterEntry(options.pluginDir))) {
-		throw new InstanceNotReady("drift", PROGRAM_CHANGED_SENTENCE);
+		throw new InstanceNotReady("drift", PROGRAM_CHANGED_SENTENCE, "program_changed");
 	}
 	if (instanceSystem(options.system) === "linux") {
 		const dir = programDir(options.pluginDir, options.system, options.arch);
 		if (entries(dir).some((name) => !PROGRAM_DIR_FILES.includes(name))) {
-			throw new InstanceNotReady("drift", UNREPAIRABLE_DRIFT_SENTENCE);
+			throw new InstanceNotReady("drift", UNREPAIRABLE_DRIFT_SENTENCE, "program_changed");
 		}
 	}
 	if (devModelSeam(options.env ?? {}, options.pluginDir).kind === "refused") {
-		throw new InstanceNotReady("drift", UNREPAIRABLE_DRIFT_SENTENCE);
+		throw new InstanceNotReady("drift", UNREPAIRABLE_DRIFT_SENTENCE, "dev_model_seam");
 	}
 	for (const name of entries(homePaths(instance).codexHome)) {
 		if (homeEntryVerdict(name).kind === "unknown") {
-			throw new InstanceNotReady("drift", UNREPAIRABLE_DRIFT_SENTENCE);
+			// The kind, never the name: a name in the home may be anything (#3515).
+			throw new InstanceNotReady("drift", UNREPAIRABLE_DRIFT_SENTENCE, "unknown_file");
 		}
 	}
 }
@@ -442,7 +476,9 @@ export async function start(
 			devModelSeam(options.env ?? {}, options.pluginDir),
 		);
 	} catch (thrown) {
-		if (thrown instanceof RefusedExtraFolder) throw new InstanceNotReady("drift", thrown.message);
+		if (thrown instanceof RefusedExtraFolder) {
+			throw new InstanceNotReady("drift", thrown.message, "extra_folder");
+		}
 		throw thrown;
 	}
 	disableOwnMemory(instance);

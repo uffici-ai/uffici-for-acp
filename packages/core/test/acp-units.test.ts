@@ -381,6 +381,56 @@ describe("readiness", () => {
 		).resolves.toEqual({ ok: false, reason: "confinement_unavailable" });
 	});
 
+	it("carries a fault's detail to the log line and the status report, and drops one that is not a word (#3515)", async () => {
+		const instance = { home: "/h", dataDir: "/d", machine: {} };
+		await expect(
+			standingChecks(
+				testPackage({
+					detectDrift: async () => {
+						throw new InstanceNotReady("drift", "x", "unknown_file");
+					},
+				}),
+				instance,
+			),
+		).resolves.toEqual({ ok: false, reason: "drift", cause: "home", detail: "unknown_file" });
+		expect(new InstanceNotReady("drift", "x", "/root/secret").detail).toBeUndefined();
+		const w = wire();
+		const readiness = new Readiness(w, new FakeClock(), async () => ({ ok: true }));
+		readiness.report("drift", "home", false, "unknown_file");
+		expect(w.warns).toEqual([
+			{ event: "instance_not_ready", reason: "drift", cause: "home", kind: "unknown_file" },
+		]);
+		expect(w.statuses).toEqual([{ ready: false, reason: "drift", detail: "unknown_file" }]);
+		readiness.stop();
+	});
+
+	it("re-reports a standing reason whose detail changed, and not one whose detail held (#3515 review)", async () => {
+		const clock = new FakeClock();
+		const w = wire();
+		const answers: Awaited<ReturnType<typeof standingChecks>>[] = [
+			{ ok: false, reason: "drift", cause: "home", detail: "unknown_file" },
+			{ ok: false, reason: "drift", cause: "home", detail: "program_changed" },
+		];
+		const readiness = new Readiness(
+			w,
+			clock,
+			async () =>
+				answers.shift() ?? { ok: false, reason: "drift", cause: "home", detail: "program_changed" },
+		);
+		readiness.report("drift", "home", false, "unknown_file");
+		clock.advance(RECHECK_MS);
+		await until(() => clock.pending === 1);
+		clock.advance(RECHECK_MS);
+		await until(() => w.statuses.length === 2);
+		clock.advance(RECHECK_MS);
+		await until(() => clock.pending === 1);
+		expect(w.statuses).toEqual([
+			{ ready: false, reason: "drift", detail: "unknown_file" },
+			{ ready: false, reason: "drift", detail: "program_changed" },
+		]);
+		readiness.stop();
+	});
+
 	it("re-checks every minute, reports a changed reason, clears only an unheld fault", async () => {
 		const clock = new FakeClock();
 		const w = wire();

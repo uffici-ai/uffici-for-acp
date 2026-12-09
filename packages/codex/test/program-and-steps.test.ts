@@ -4,14 +4,30 @@
  * program is a stand-in shell script; the real check is the probe's.
  */
 
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import type { HarnessSession } from "@uffici-for-acp/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { FIXED_MODE } from "../src/config.ts";
-import { DRIFT_FILE, homePaths, layoutHome, readRecordedDrift } from "../src/home.ts";
+import {
+	DRIFT_FILE,
+	detectDrift,
+	homePaths,
+	layoutHome,
+	readRecordedDrift,
+	SET_ASIDE_DIR,
+	setAsideUnknown,
+} from "../src/home.ts";
 import { createCodexPackage, MAX_OPEN_SESSIONS } from "../src/index.ts";
 import { POLICY_DIR } from "../src/policy.ts";
 import {
@@ -375,6 +391,63 @@ describe("the sandbox-check step", () => {
 			codexHome: homePaths(made.instance).codexHome,
 			path: "/usr/bin",
 		});
+	});
+});
+
+describe("setup's repair of a home holding what it did not put there (#3515)", () => {
+	it("moves each unknown name aside before the check, says so, and the next start passes", async () => {
+		const made = await rig();
+		const options = rigOptions(made);
+		layoutHome(made.instance, options);
+		const { codexHome } = homePaths(made.instance);
+		writeFileSync(join(codexHome, "surprise.toml"), "kept");
+		mkdirSync(join(codexHome, "new-cache"));
+		writeFileSync(join(codexHome, "auth.json"), "signed in");
+		await expect(detectDrift(made.instance, options)).rejects.toMatchObject({ reason: "drift" });
+		const printed: string[] = [];
+		const code = await sandboxCheckStep({
+			pluginDir: made.pluginDir,
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			check: async () => "ok",
+			print: (line) => printed.push(line),
+		});
+		expect(code).toBe(0);
+		expect(printed).toHaveLength(2);
+		expect(printed[0]).toContain('"new-cache"');
+		expect(printed[1]).toContain('"surprise.toml"');
+		expect(existsSync(join(codexHome, "surprise.toml"))).toBe(false);
+		expect(readFileSync(join(codexHome, "auth.json"), "utf8")).toBe("signed in");
+		const [stamp] = readdirSync(join(made.instance.dataDir, SET_ASIDE_DIR));
+		expect(
+			readFileSync(
+				join(made.instance.dataDir, SET_ASIDE_DIR, String(stamp), "surprise.toml"),
+				"utf8",
+			),
+		).toBe("kept");
+		expect(await detectDrift(made.instance, options)).toEqual([]);
+		expect(setAsideUnknown(made.instance)).toEqual({ moved: [], stuck: [] });
+	});
+
+	it("says which entry it could not move, and where, instead of staying silent (#3515 review)", async () => {
+		const made = await rig();
+		layoutHome(made.instance, rigOptions(made));
+		const { codexHome } = homePaths(made.instance);
+		writeFileSync(join(codexHome, "surprise.toml"), "x");
+		const printed: string[] = [];
+		await sandboxCheckStep({
+			pluginDir: made.pluginDir,
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			check: async () => "ok",
+			print: (line) => printed.push(line),
+			move: () => {
+				throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+			},
+		});
+		expect(printed).toEqual([expect.stringContaining('Could not move "surprise.toml"')]);
+		expect(printed[0]).toContain(codexHome);
+		expect(existsSync(join(codexHome, "surprise.toml"))).toBe(true);
 	});
 });
 

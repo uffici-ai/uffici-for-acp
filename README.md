@@ -57,27 +57,34 @@ Not yet:
   than its confinement is refused.
 - **Removing a deleted conversation's local session.** Its session and working folder
   stay on the machine, in the companion's folder, until a person deletes them.
-- **Signing in through `uffici sign-in`.** You sign the instance in with Codex's own
-  command, run against the instance's home.
+- **Signing in through `uffici sign-in`.** Setup does not ask you to sign in yet, and
+  `uffici sign-in` does not do it: sign the instance in with Codex's own command, as
+  [Sign the instance in](#sign-the-instance-in) shows.
 
 ## Requirements
 
-- macOS on Apple silicon, or Ubuntu 24.04 on amd64. Linux on arm64 is not supported
-  yet, because it has not been validated. On Ubuntu,
-  [prepare the sandbox](#prepare-the-sandbox-on-ubuntu) once before you install.
+- macOS on Apple silicon, or Ubuntu 24.04 on amd64. Debian 13 on amd64 has also been
+  run, in an LXC container with nesting turned on. Linux on arm64 is not supported yet,
+  because it has not been validated. On Linux,
+  [prepare the sandbox](#prepare-the-sandbox-on-linux) once before you install.
 - Node.js 24 or later, and npm 11 or later, which comes with it. If you do not have
   them, install Node.js the way you prefer: <https://nodejs.org/en/download>.
 - A direct connection to the public package registry, `registry.npmjs.org`: the
   install uses no proxy and no custom certificate.
 - The Uffici companion, which installs this plugin.
+- Room for it. On one Debian 13 machine the companion's service peaked at about
+  290 MiB of memory, and its folder, `~/.uffici`, with the instance and its pinned
+  Codex, took 464 MiB of disk. Those are one run's measurements, not a guarantee.
 
-### Prepare the sandbox on Ubuntu
+### Prepare the sandbox on Linux
 
-On Ubuntu 24.04 the sandbox that confines the agent's commands cannot start until
+On Linux the sandbox that confines the agent's commands cannot start until
 [dev/prepare-linux-sandbox.sh](dev/prepare-linux-sandbox.sh) has been run once as root.
-It installs the `bubblewrap` package if it is missing, and writes and loads the AppArmor
-profile `/etc/apparmor.d/bwrap`, which lets `/usr/bin/bwrap` create user namespaces.
-Running it again changes nothing.
+It installs the `bubblewrap` package if it is missing. Where AppArmor restricts
+unprivileged user namespaces, as on Ubuntu 24.04, it also writes and loads the AppArmor
+profile `/etc/apparmor.d/bwrap`, which lets `/usr/bin/bwrap` create user namespaces; on
+Debian 13 nothing restricts them, and it installs bubblewrap only. Running it again
+changes nothing.
 
 Download it to a file, read it if you like, and run it:
 
@@ -93,8 +100,9 @@ or what is missing:
 sh prepare-linux-sandbox.sh --check
 ```
 
-In a container, the sandbox starts only when the container was started with both
-`--security-opt seccomp=unconfined` and `--security-opt apparmor=unconfined`.
+In a Docker container, the sandbox starts only when the container was started with
+both `--security-opt seccomp=unconfined` and `--security-opt apparmor=unconfined`. In a
+Proxmox LXC container, turning on the container's nesting feature was enough.
 
 ## Install
 
@@ -116,6 +124,29 @@ sha256sum --check --ignore-missing checksums.txt
 
 A release whose tag has a hyphen (`-rc.1`, `-dev.4`) is a prerelease, for Uffici's
 own testing.
+
+The installer puts `uffici` in `~/.local/bin`. If that folder is not on your PATH, run
+it by its full path, for example `~/.local/bin/uffici doctor`. On Linux the companion
+runs as a systemd user service; setup turns on lingering for your user, so it keeps
+running after you log out. If setup says that was refused, run
+`sudo loginctl enable-linger "$USER"` once.
+
+### Sign the instance in
+
+Sign the instance in once, before it answers, as the user who ran the install command.
+The command runs Codex's own sign-in inside the instance's home, never your own
+`~/.codex`. `--device-auth` prints a link and a code to enter on any device, which
+suits a machine with no browser; leave it out to sign in through a browser on this
+machine.
+
+```sh
+P=$(ls -d ~/.uffici/plugins/uffici-for-acp-codex/*/ | sort -V | tail -n 1)
+CODEX_HOME=~/.uffici/instances/codex/codex-home HOME=~/.uffici/instances/codex/os-home \
+  node "$P"node_modules/@openai/codex/bin/codex.js -c cli_auth_credentials_store=file login --device-auth
+```
+
+The sign-in stays in the instance's `codex-home`: Uffici never reads, holds or passes
+it. The account you sign in with is billed for what the instance's model uses.
 
 ## Build from source
 

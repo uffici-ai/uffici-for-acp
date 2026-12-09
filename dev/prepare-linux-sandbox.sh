@@ -1,6 +1,8 @@
 #!/bin/sh
-# Make an Ubuntu 24.04 machine able to start the command sandbox that the
-# uffici-for-acp plugin relies on (bubblewrap, in an unprivileged user namespace).
+# Make a Linux machine able to start the command sandbox that the uffici-for-acp
+# plugin relies on (bubblewrap, in an unprivileged user namespace). Written for
+# Ubuntu 24.04; on a system whose kernel does not restrict unprivileged user
+# namespaces through AppArmor (Debian 13, for one) only bubblewrap is needed.
 #
 # Usage:
 #   prepare-linux-sandbox.sh --check   change nothing; exit 0 if the sandbox can start,
@@ -12,8 +14,12 @@
 # Running it twice changes nothing the second time.
 set -eu
 
-PROFILE=/etc/apparmor.d/bwrap
-BWRAP=/usr/bin/bwrap
+# SANDBOX_TEST_ROOT is for this script's own tests only: a folder standing in for /.
+ROOT=${SANDBOX_TEST_ROOT:-}
+PROFILE=$ROOT/etc/apparmor.d/bwrap
+BWRAP=$ROOT/usr/bin/bwrap
+RESTRICT=$ROOT/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+LOADED=$ROOT/sys/kernel/security/apparmor/profiles
 
 profile_text() {
 	cat <<'PROFILE_EOF'
@@ -61,19 +67,28 @@ if [ "$(id -u)" -ne 0 ]; then
 	exit 2
 fi
 
-# 1. bubblewrap from Ubuntu's own archive.
+# 1. bubblewrap from the distribution's own archive.
 if [ ! -x "$BWRAP" ]; then
 	DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq bubblewrap >/dev/null
 fi
 
 # 2. An AppArmor profile that allows /usr/bin/bwrap a user namespace, which Ubuntu
 #    24.04 otherwise refuses (kernel.apparmor_restrict_unprivileged_userns = 1).
-want=$(profile_text)
-if [ ! -f "$PROFILE" ] || [ "$(cat "$PROFILE")" != "$want" ]; then
-	printf '%s\n' "$want" >"$PROFILE"
-	apparmor_parser -r "$PROFILE"
-elif ! grep -q '^bwrap ' /sys/kernel/security/apparmor/profiles 2>/dev/null; then
-	apparmor_parser -r "$PROFILE"
+#    Only where that restriction is in force: elsewhere (Debian 13, a container whose
+#    host does not set it) nothing refuses bubblewrap, and AppArmor's tools may not
+#    even be installed.
+if [ "$(cat "$RESTRICT" 2>/dev/null || echo 0)" = "1" ]; then
+	if ! command -v apparmor_parser >/dev/null 2>&1; then
+		echo "cannot start: AppArmor restricts user namespaces here, and apparmor_parser is not installed to load $PROFILE (install the apparmor package, then run this again)" >&2
+		exit 3
+	fi
+	want=$(profile_text)
+	if [ ! -f "$PROFILE" ] || [ "$(cat "$PROFILE")" != "$want" ]; then
+		printf '%s\n' "$want" >"$PROFILE"
+		apparmor_parser -r "$PROFILE"
+	elif ! grep -q '^bwrap ' "$LOADED" 2>/dev/null; then
+		apparmor_parser -r "$PROFILE"
+	fi
 fi
 
 set +e

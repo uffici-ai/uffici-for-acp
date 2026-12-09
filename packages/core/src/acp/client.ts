@@ -407,7 +407,8 @@ export class AcpClient {
 				this.readiness.notStarted();
 				return { started: false };
 			}
-			if (mode === "restart") this.readiness.report(result.reason, result.cause, true);
+			if (mode === "restart")
+				this.readiness.report(result.reason, result.cause, true, result.detail);
 			return { started: false, reason: result.reason };
 		});
 	}
@@ -427,7 +428,13 @@ export class AcpClient {
 		try {
 			command = await this.pkg.start(instance, this.options.env, this.settings.current());
 		} catch (thrown) {
-			if (thrown instanceof InstanceNotReady) return { ok: false, reason: thrown.reason };
+			if (thrown instanceof InstanceNotReady) {
+				return {
+					ok: false,
+					reason: thrown.reason,
+					...(thrown.detail === undefined ? {} : { detail: thrown.detail }),
+				};
+			}
 			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "start" });
 			return { ok: false };
 		}

@@ -177,9 +177,14 @@ export interface CallOptions {
 /** A frame the companion sent, as the core receives it: read-only, unknown fields kept. */
 export type Frame = Readonly<Record<string, unknown>>;
 
+/** The companion's feature that lets a `status.report` carry `detail` (#3515). */
+export const STATUS_DETAIL_FEATURE = "statusDetail";
+
 export interface StatusReport {
 	readonly ready: boolean;
 	readonly reason?: NotReadyReason;
+	/** Which part is at fault, one word (#3515); only beside a reason. */
+	readonly detail?: string;
 }
 
 export interface WireClientOptions {
@@ -667,14 +672,25 @@ export class WireClient {
 	reportStatus(status: StatusReport): Promise<void> {
 		this.desiredStatus = status.ready
 			? { ready: true }
-			: { ready: false, ...(status.reason === undefined ? {} : { reason: status.reason }) };
+			: {
+					ready: false,
+					...(status.reason === undefined ? {} : { reason: status.reason }),
+					...(status.reason === undefined || status.detail === undefined
+						? {}
+						: { detail: status.detail }),
+				};
 		if (!status.ready) this.readyWanted = false;
 		return this.sendStatusIfOwed();
 	}
 
 	private async sendStatusIfOwed(): Promise<void> {
-		const desired = this.desiredStatus;
-		if (desired === undefined || !this.greeted || !this.featureSet.has("statusReport")) return;
+		const wanted = this.desiredStatus;
+		if (wanted === undefined || !this.greeted || !this.featureSet.has("statusReport")) return;
+		// #3515: `detail` only to a companion that announced it — an older one's schema
+		// refuses the field, and the whole report with it, on every retry.
+		const { detail, ...withoutDetail } = wanted;
+		const desired: StatusReport =
+			detail !== undefined && this.featureSet.has(STATUS_DETAIL_FEATURE) ? wanted : withoutDetail;
 		const key = JSON.stringify(desired);
 		if (key === this.sentStatusKey) return;
 		this.sentStatusKey = key;

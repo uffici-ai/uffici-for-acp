@@ -15,6 +15,7 @@ import {
 	DelimiterExhausted,
 	entryPart,
 	FENCE_ALPHABET,
+	FILES_WITHHELD_LINE,
 	framePrompt,
 	isPromptBlocks,
 	MAX_DELIMITER_ATTEMPTS,
@@ -333,6 +334,29 @@ describe("framePrompt", () => {
 		expect(texts[5]).toContain("The person said: not now.");
 		expect(texts[8]).toContain("Rui:\nolá\n[attachment] c.jpg");
 		expect(texts[9]).toContain("uffici-part:agent:");
+	});
+});
+
+describe("a withheld file through framePrompt (#3498 re-review)", () => {
+	it("heads withheld files with FILES_WITHHELD_LINE and names each by its name alone, never an attachmentId", () => {
+		const [block] = framePrompt([
+			{
+				kind: "attachments",
+				files: [],
+				notFetched: [{ id: "b2", name: "b.png" }],
+				withheld: [{ id: "w9", name: ".codex secrets.toml" }],
+			},
+		]) as unknown as { text: string }[];
+		const text = block?.text ?? "";
+		expect(text).toContain(FILES_WITHHELD_LINE);
+		const after = text.slice(text.indexOf(FILES_WITHHELD_LINE) + FILES_WITHHELD_LINE.length);
+		expect(after).toContain("- .codex secrets.toml");
+		expect(after).not.toContain("attachmentId");
+		expect(after).not.toContain("w9");
+		// The fetchable one keeps its id, before the withheld heading.
+		expect(text.indexOf("- attachmentId b2 (b.png)")).toBeLessThan(
+			text.indexOf(FILES_WITHHELD_LINE),
+		);
 	});
 });
 

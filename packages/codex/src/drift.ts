@@ -53,26 +53,36 @@ export const CONFIGURATION_NAMES: Readonly<Record<string, DriftKind>> = {
 
 /**
  * Names Codex writes in its home itself (#3290's row `home-writes`, and the sign-in
- * file): never opened, hashed, moved or removed by the drift check.
+ * file): never opened, hashed, moved or removed by the drift check. #3515 added what a
+ * SIGNED-IN Codex 0.172.0 leaves after its first real turns — the sign-in's lock, the
+ * model list's cache, its log and cache folders, the shell snapshots and its version
+ * record — seen on the first real install and named in the pinned program.
  */
 export const HOME_OWN_NAMES: readonly string[] = [
 	"auth.json",
+	"auth.lock",
+	".login.lock",
 	".sandbox_migration",
 	".sqlite-maintenance.lock",
 	"archived_sessions",
+	"cache",
 	"goals_1.sqlite",
 	"installation_id",
+	"log",
 	"logs_2.sqlite",
 	"mcp-oauth-locks",
 	"memories_1.sqlite",
+	"models_cache.json",
 	"queue_1.sqlite",
 	"session_index.jsonl",
 	"session_index.jsonl.lock",
 	"sessions",
+	"shell_snapshots",
 	"state_5.sqlite",
 	"thread-writer-locks",
 	"thread_history_1.sqlite",
 	"tmp",
+	"version.json",
 ];
 
 /** The file the package writes in the Codex home. */
