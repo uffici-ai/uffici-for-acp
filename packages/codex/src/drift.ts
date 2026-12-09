@@ -56,10 +56,12 @@ export const CONFIGURATION_NAMES: Readonly<Record<string, DriftKind>> = {
  * file): never opened, hashed, moved or removed by the drift check. #3515 added what a
  * SIGNED-IN Codex 0.172.0 leaves after its first real turns — the sign-in's lock, the
  * model list's cache, its log and cache folders, the shell snapshots and its version
- * record — seen on the first real install and named in the pinned program.
+ * record — seen on the first real install and named in the pinned program. #3519 added
+ * the sign-in file's own lock, seen beside `auth.json` on the same machine.
  */
 export const HOME_OWN_NAMES: readonly string[] = [
 	"auth.json",
+	"auth.json.lock",
 	"auth.lock",
 	".login.lock",
 	".sandbox_migration",

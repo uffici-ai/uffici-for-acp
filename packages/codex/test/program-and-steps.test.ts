@@ -6,6 +6,7 @@
 
 import {
 	chmodSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	readdirSync,
@@ -13,7 +14,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { HarnessSession } from "@uffici-for-acp/core";
 import { afterEach, describe, expect, it } from "vitest";
@@ -50,8 +51,10 @@ import {
 	READ_DATA_DIR,
 	SANDBOX_SENTENCES,
 	START_MARKER,
+	STDERR_TAIL_CHARS,
 	sandboxCheck,
 	sandboxVerdict,
+	stderrTail,
 } from "../src/sandbox-check.ts";
 import {
 	INSTALL_EXIT,
@@ -64,11 +67,18 @@ import {
 import { findOnPath } from "../src/steps/path.ts";
 import { BWRAP_PROBE_ARGS, PREFLIGHT_EXIT, preflight } from "../src/steps/preflight.ts";
 import {
+	CHECK_CODEX_HOME_PREFIX,
 	SANDBOX_CHECK_EXIT,
 	sandboxCheckMain,
 	sandboxCheckStep,
 } from "../src/steps/sandbox-check.ts";
-import { BROKEN_PROGRAM, makeRig, type Rig, rigOptions } from "./support/plugin-dir.ts";
+import {
+	BROKEN_PROGRAM,
+	CONFIG_HONOURING_PROGRAM,
+	makeRig,
+	type Rig,
+	rigOptions,
+} from "./support/plugin-dir.ts";
 
 const rigs: Rig[] = [];
 async function rig(options: Parameters<typeof makeRig>[0] = {}): Promise<Rig> {
@@ -388,14 +398,96 @@ describe("the sandbox-check step", () => {
 		expect(SANDBOX_CHECK_EXIT).toEqual({ ok: 0, cannot_start: 21, does_not_confine: 22 });
 		expect(seen[0]).toMatchObject({
 			instanceHome: made.instance.home,
-			codexHome: homePaths(made.instance).codexHome,
 			path: "/usr/bin",
 		});
+		// A throwaway Codex home inside the instance home, never the live one, gone afterwards.
+		const { codexHome } = seen[0] as { codexHome: string };
+		expect(codexHome).not.toBe(homePaths(made.instance).codexHome);
+		expect(codexHome.startsWith(join(made.instance.home, CHECK_CODEX_HOME_PREFIX))).toBe(true);
+		expect(existsSync(codexHome)).toBe(false);
+	});
+});
+
+describe("an install over a home a previous version configured (#3519)", () => {
+	/** Version B of the plugin beside the rig's version A, holding the same program. */
+	function versionB(made: Rig): string {
+		const pluginB = join(dirname(made.pluginDir), "2.0.0");
+		cpSync(made.pluginDir, pluginB, { recursive: true });
+		return pluginB;
+	}
+
+	it("the stand-in program refuses a configuration naming another version's folder, as bubblewrap does", async () => {
+		const made = await rig({ system: "linux", arch: "x64", program: CONFIG_HONOURING_PROGRAM });
+		layoutHome(made.instance, rigOptions(made));
+		const pluginB = versionB(made);
+		const live = { ...sandboxInput(made) };
+		expect(await sandboxCheck(live)).toBe("ok");
+		const said: string[] = [];
+		expect(
+			await sandboxCheck({
+				...live,
+				program: programPath(pluginB, "linux", "x64"),
+				onStderr: (tail) => said.push(tail),
+			}),
+		).toBe("cannot_start");
+		expect(said).toEqual([expect.stringContaining("bwrap: execvp")]);
+	});
+
+	it("version B's install step passes over version A's home, and leaves the live configuration as it was", async () => {
+		const made = await rig({ system: "linux", arch: "x64", program: CONFIG_HONOURING_PROGRAM });
+		layoutHome(made.instance, rigOptions(made));
+		const { configFile } = homePaths(made.instance);
+		const before = readFileSync(configFile, "utf8");
+		expect(before).toContain(join(made.pluginDir, "node_modules"));
+		const printed: string[] = [];
+		const code = await sandboxCheckStep({
+			pluginDir: versionB(made),
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			system: "linux",
+			arch: "x64",
+			print: (line) => printed.push(line),
+		});
+		expect({ code, printed }).toEqual({ code: 0, printed: [] });
+		expect(readFileSync(configFile, "utf8")).toBe(before);
+		expect(readdirSync(made.instance.home).sort()).toEqual(["NOTICE.txt", "codex-home", "os-home"]);
+	});
+
+	it("a check that cannot start prints what the program said, on one bounded line, and moves nothing", async () => {
+		const made = await rig({
+			program: `#!/bin/sh\nprintf 'first line\\n\\033[2Jsecond %s' "$(printf 'x%.0s' $(seq 1 600))" >&2\nexit 1\n`,
+		});
+		layoutHome(made.instance, rigOptions(made));
+		const { codexHome } = homePaths(made.instance);
+		writeFileSync(join(codexHome, "surprise.toml"), "x");
+		const printed: string[] = [];
+		const code = await sandboxCheckStep({
+			pluginDir: made.pluginDir,
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			system: made.system,
+			arch: made.arch,
+			print: (line) => printed.push(line),
+		});
+		expect(code).toBe(SANDBOX_CHECK_EXIT.cannot_start);
+		expect(printed).toHaveLength(1);
+		expect(printed[0]).toMatch(/^The sandbox program said: …x+$/);
+		expect([...(printed[0] ?? "")].every((ch) => (ch.codePointAt(0) ?? 0) >= 0x20)).toBe(true);
+		expect(printed[0]?.length).toBeLessThanOrEqual(
+			"The sandbox program said: ".length + STDERR_TAIL_CHARS,
+		);
+		expect(existsSync(join(codexHome, "surprise.toml"))).toBe(true);
+	});
+
+	it("flattens and bounds the program's words", () => {
+		expect(stderrTail("a\n\tb\u001b[2Jc  ")).toBe("a b [2Jc");
+		expect(stderrTail("")).toBe("");
+		expect(stderrTail("y".repeat(1000))).toHaveLength(STDERR_TAIL_CHARS);
 	});
 });
 
 describe("setup's repair of a home holding what it did not put there (#3515)", () => {
-	it("moves each unknown name aside before the check, says so, and the next start passes", async () => {
+	it("moves each unknown name aside after a passing check, says so, and the next start passes", async () => {
 		const made = await rig();
 		const options = rigOptions(made);
 		layoutHome(made.instance, options);
