@@ -101,6 +101,19 @@ describe("the brief's recall", () => {
 		expect(JSON.stringify(wire.lines)).not.toContain("invoice");
 	});
 
+	it("says the recall was the plugin's only to a companion that announced recallTrigger (#3509)", async () => {
+		for (const announced of [true, false]) {
+			const features = new Set(announced ? ["memory", "recallTrigger"] : ["memory"]);
+			const wire = new FakeWire(features, ok({ hits: [], degraded: false }));
+			await recallPart(wire, "r1", { delta: [member("the invoice?")] });
+			expect(wire.sent[0]?.payload).toEqual({
+				query: "the invoice?",
+				deadlineMs: 5_000,
+				...(announced ? { trigger: "prefetch" } : {}),
+			});
+		}
+	});
+
 	it("sends nothing to a companion without memory, and nothing for a brief with no person's message", async () => {
 		const without = new FakeWire(new Set(), ok({ hits: [FACT], degraded: false }));
 		expect(await recallPart(without, "r1", { delta: [member("q")] })).toBeUndefined();

@@ -15,6 +15,12 @@ import type { CallAnswer, CallOptions, Frame } from "../wire/client.ts";
 
 /** The companion's word for "the plugin may call `memory.*`", in its hello. */
 export const MEMORY_FEATURE = "memory";
+/**
+ * The companion's word for "a recall may say who asked" (#3509): only then does a brief's
+ * recall carry `trigger: "prefetch"`, so the conversation records it as recalled before the
+ * agent answered. An older companion refuses the field, and the recall with it.
+ */
+export const RECALL_TRIGGER_FEATURE = "recallTrigger";
 /** A brief's recall: inside the turn's own budget, never the tools' ten seconds. */
 export const RECALL_DEADLINE_MS = 5_000;
 /** The wire's bound on a query: a longer one is cut to its END, where the newest text is. */
@@ -121,7 +127,11 @@ export async function recallPart(
 	if (query === "") return undefined;
 	const answer = await wire.call(
 		"memory.recall",
-		{ query, deadlineMs: RECALL_DEADLINE_MS },
+		{
+			query,
+			deadlineMs: RECALL_DEADLINE_MS,
+			...(wire.features.has(RECALL_TRIGGER_FEATURE) ? { trigger: "prefetch" } : {}),
+		},
 		{ requestId, deadlineMs: RECALL_DEADLINE_MS },
 	);
 	if (!answer.ok) {
