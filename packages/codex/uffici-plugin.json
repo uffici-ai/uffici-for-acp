@@ -19,7 +19,7 @@
 	"preflight": {
 		"command": ["node", "${pluginDir}/preflight.js"],
 		"failures": {
-			"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, the preparation script in the setup guide does both, as root), then run setup again.",
+			"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, prepare-linux-sandbox.sh, in this plugin's release archive, does both when run as root), then run setup again.",
 			"24": "This machine has a managed policy for the coding agent this Uffici agent uses, which overrides the settings it needs. It cannot run here."
 		}
 	},
@@ -33,7 +33,7 @@
 		{
 			"command": ["node", "${pluginDir}/sandbox-check.js", "${instanceHome}", "${dataDir}"],
 			"failures": {
-				"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, the preparation script in the setup guide does both, as root), then run setup again.",
+				"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, prepare-linux-sandbox.sh, in this plugin's release archive, does both when run as root), then run setup again.",
 				"22": "The sandbox started but did not confine a command. This system is not supported."
 			}
 		}

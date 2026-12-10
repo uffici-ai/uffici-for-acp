@@ -82,6 +82,8 @@ export async function buildAll(out = join(ROOT, "dist")): Promise<string[]> {
 			LICENSE: join(ROOT, "LICENSE"),
 			"THIRD-PARTY-NOTICES.txt": join(ROOT, "NOTICE"),
 			"README.md": join(ROOT, "README.md"),
+			// The sandbox's preparation, shipped so nobody fetches a script by hand (#3526).
+			"prepare-linux-sandbox.sh": join(ROOT, "dev", "prepare-linux-sandbox.sh"),
 		};
 		for (const name of ASSET_ENTRIES[kind] ?? []) {
 			if (name === "index.js" || name in STEP_BUNDLES) continue;

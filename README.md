@@ -79,17 +79,23 @@ Not yet:
 ### Prepare the sandbox on Linux
 
 On Linux the sandbox that confines the agent's commands cannot start until
-[dev/prepare-linux-sandbox.sh](dev/prepare-linux-sandbox.sh) has been run once as root.
+`prepare-linux-sandbox.sh` has been run once as root. It ships in the plugin's release
+archive, and its source is [dev/prepare-linux-sandbox.sh](dev/prepare-linux-sandbox.sh).
 It installs the `bubblewrap` package if it is missing. Where AppArmor restricts
 unprivileged user namespaces, as on Ubuntu 24.04, it also writes and loads the AppArmor
 profile `/etc/apparmor.d/bwrap`, which lets `/usr/bin/bwrap` create user namespaces; on
 Debian 13 nothing restricts them, and it installs bubblewrap only. Running it again
 changes nothing.
 
-Download it to a file, read it if you like, and run it:
+Take it out of the latest release's archive, checked against the release's checksum list,
+read it if you like, and run it. The checksum catches a damaged download; it is not a
+signature check (setup checks the release's signature when it installs the plugin):
 
 ```sh
-curl -fsSL -o prepare-linux-sandbox.sh https://raw.githubusercontent.com/uffici-ai/uffici-for-acp/main/dev/prepare-linux-sandbox.sh
+base=https://github.com/uffici-ai/uffici-for-acp/releases/latest/download
+curl -fsSLO "$base/uffici-for-acp-codex.tar.gz" && curl -fsSLO "$base/checksums.txt"
+sha256sum -c --ignore-missing checksums.txt
+tar -xzf uffici-for-acp-codex.tar.gz --strip-components=1 uffici-for-acp-codex/prepare-linux-sandbox.sh
 sudo sh prepare-linux-sandbox.sh
 ```
 

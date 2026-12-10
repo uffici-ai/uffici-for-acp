@@ -31,7 +31,7 @@ export const SANDBOX_CHECK_TIMEOUT_MS = 60_000;
 /** The sentence each answer other than `ok` ends a brief with. */
 export const SANDBOX_SENTENCES: Readonly<Record<Exclude<SandboxVerdict, "ok">, string>> = {
 	cannot_start:
-		"The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, the preparation script in the setup guide does both, as root), then run setup again.",
+		"The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, prepare-linux-sandbox.sh, in this plugin's release archive, does both when run as root), then run setup again.",
 	does_not_confine:
 		"The sandbox started but did not confine a command. This system is not supported.",
 };
