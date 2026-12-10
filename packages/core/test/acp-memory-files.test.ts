@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { registerFileTools } from "../src/files/tools.ts";
 import { registerMemoryTools } from "../src/memory/tools.ts";
+import { questionHandlerFor } from "../src/questions.ts";
 import { type PluginToolContext, pluginToolHandler } from "../src/tools/plugin-tools.ts";
 import { AcpRig, type AcpRigOptions, type Message, until } from "./support/acp-rig.ts";
 import { ALL_FEATURES } from "./support/client-rig.ts";
@@ -241,4 +242,53 @@ describe("files through a turn", () => {
 		expect(await current.closed("r1")).toMatchObject({ outcome: "answered" });
 		expect(current.posts("r1")[0]).toMatchObject({ text: "Attached: out.csv" });
 	});
+
+	// #3539 review: a question asked with a file attached carries the file on its own
+	// post — never an "Attached:" stub beside it — with the card and without.
+	for (const withCard of [true, false]) {
+		it(`puts a turn's files on the question's post when nothing was written before it (card ${withCard ? "on" : "off"})`, async () => {
+			restores.push(registerFileTools({ reservedFolderNames: [".codex"] } as never));
+			rig = await start({
+				...(withCard ? {} : { features: ALL_FEATURES.filter((name) => name !== "question") }),
+				client: {
+					questionHandler: questionHandlerFor({
+						mapQuestion: () => ({
+							id: "q",
+							prompt: "Which one?",
+							choices: ["A", "B"],
+							multiSelect: false,
+						}),
+					}),
+				},
+			});
+			const current = rig;
+			await current.agent.behave("session/prompt", {
+				steps: [
+					{ waitGo: true },
+					{
+						request: {
+							method: "elicitation/create",
+							params: {
+								sessionId: "$SID",
+								mode: "form",
+								message: "m",
+								requestedSchema: { type: "object" },
+							},
+						},
+					},
+					{ waitCancel: {} },
+				],
+			});
+			await current.brief("r1");
+			await until(() => current.agent.calls("session/prompt").length === 1);
+			await pluginToolHandler("uffici_attach")?.({ path: "out.csv" }, toolContext(current, "r1"));
+			current.agent.go();
+			await current.closed("r1");
+			const posts = current.posts("r1");
+			expect(posts).toHaveLength(1);
+			expect(posts[0]).toMatchObject({ attachments: [{ name: "out.csv" }] });
+			expect(posts[0]?.text).not.toContain("Attached:");
+			expect(posts[0]?.text).toContain("Which one?");
+		});
+	}
 });

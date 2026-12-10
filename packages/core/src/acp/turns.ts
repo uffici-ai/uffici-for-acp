@@ -606,20 +606,35 @@ export class TurnRunner {
 				entry.posted === "question" && options.question !== undefined
 					? questionPost(options.question, text, this.wire.features.has(QUESTION_FEATURE))
 					: undefined;
+			// #3538: what the agent wrote before its question is its own post, rendered like any
+			// answer, and carries the turn's activity and files; the question post that follows
+			// carries only the prompt and the card. With no such text, the question post carries
+			// them itself — never an "Attached:" stub beside a question (#3539 review).
 			const body =
-				asked?.text ??
-				this.postText(entry, row, text, options.kind) ??
-				(attachments.length > 0 && entry.outcome !== "cancelled"
-					? `${ATTACHED_LINE} ${attachments.map((file) => file.name).join(", ")}`
-					: undefined);
+				asked === undefined
+					? (this.postText(entry, row, text, options.kind) ??
+						(attachments.length > 0 && entry.outcome !== "cancelled"
+							? `${ATTACHED_LINE} ${attachments.map((file) => file.name).join(", ")}`
+							: undefined))
+					: asked.answer;
+			const activity = activityFor(request.activity as never);
 			if (body !== undefined) {
-				const activity = activityFor(request.activity as never);
 				const post: PostInput = {
 					text: body,
-					...(asked?.question === undefined ? {} : { question: asked.question }),
 					...(activity.length > 0 ? { activity } : {}),
 					...(attachments.length > 0 ? { attachments } : {}),
 				};
+				if (this.wire.post(request.requestId, post).sent) posts += 1;
+			}
+			if (asked !== undefined) {
+				const post: PostInput =
+					body === undefined
+						? {
+								...asked.post,
+								...(activity.length > 0 ? { activity } : {}),
+								...(attachments.length > 0 ? { attachments } : {}),
+							}
+						: asked.post;
 				if (this.wire.post(request.requestId, post).sent) posts += 1;
 			}
 			const outcome =

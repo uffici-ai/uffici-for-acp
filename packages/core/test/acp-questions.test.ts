@@ -8,7 +8,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { MappedQuestion } from "../src/harness-package.ts";
-import { CHOICES_LEFT_OUT_LINE, questionHandlerFor, questionPost } from "../src/questions.ts";
+import {
+	CHOICES_LEFT_OUT_LINE,
+	questionHandlerFor,
+	questionPost,
+	withoutRestatedQuestion,
+} from "../src/questions.ts";
 import { AcpRig, type AcpRigOptions, type Message, until } from "./support/acp-rig.ts";
 import { ALL_FEATURES } from "./support/client-rig.ts";
 
@@ -18,8 +23,12 @@ afterEach(async () => {
 	rig = undefined;
 });
 
-const chunk = (text: string) => ({
-	update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+const chunk = (text: string, messageId?: string) => ({
+	update: {
+		sessionUpdate: "agent_message_chunk",
+		content: { type: "text", text },
+		...(messageId === undefined ? {} : { messageId }),
+	},
 });
 
 const form = (message = "MARK-form") => ({
@@ -56,7 +65,7 @@ describe("the question card", () => {
 		expect(initialize.clientCapabilities).toEqual({ elicitation: { form: {} } });
 	});
 
-	it("ends the turn cancel-first, answers the form cancel, posts once with the card, and the answer wakes the same session", async () => {
+	it("ends the turn cancel-first, answers the form cancel, posts the text then the card, and the answer wakes the same session", async () => {
 		rig = await start(QUESTION);
 		const current = rig;
 		await current.agent.behave(
@@ -78,10 +87,13 @@ describe("the question card", () => {
 		expect(elicitationAnswers(current).map((answer) => answer.result)).toEqual([
 			{ action: "cancel" },
 		]);
+		// #3538: the text written first is its own post; the card's post is the question alone.
 		const posts = current.posts("r1");
-		expect(posts).toHaveLength(1);
-		expect(posts[0]).toMatchObject({
-			text: "Let me look.\n\nWhich office should I check?",
+		expect(posts).toHaveLength(2);
+		expect(posts[0]?.text).toBe("Let me look.");
+		expect(posts[0]).not.toHaveProperty("question");
+		expect(posts[1]).toMatchObject({
+			text: "Which office should I check?",
 			question: { id: "pick_city", choices: ["Lisbon", "Porto"], multiSelect: false },
 		});
 
@@ -92,6 +104,37 @@ describe("the question card", () => {
 		expect(current.agent.calls("session/new")).toHaveLength(1);
 		expect(current.agent.promptSession(1)).toBe(current.agent.promptSession(0));
 		expect(current.posts("r2")[0]?.text).toBe("Lisbon it is.");
+	});
+
+	it("keeps two agent messages apart and shows the question once (#3538)", async () => {
+		rig = await start(QUESTION);
+		await rig.agent.behave("session/prompt", {
+			steps: [
+				chunk("The amounts add up ", "m1"),
+				chunk("to **42**.", "m1"),
+				chunk(`${QUESTION.prompt}\n- Lisbon\n- Porto`, "m2"),
+				form(),
+				{ waitCancel: {} },
+			],
+		});
+		await rig.brief("r1");
+		await rig.closed("r1");
+		const posts = rig.posts("r1");
+		expect(posts.map((post) => post.text)).toEqual([
+			"The amounts add up to **42**.",
+			QUESTION.prompt,
+		]);
+		expect(posts[1]).toMatchObject({ question: { choices: ["Lisbon", "Porto"] } });
+	});
+
+	it("separates a turn's messages by a paragraph when no question follows (#3538)", async () => {
+		rig = await start(QUESTION);
+		await rig.agent.behave("session/prompt", {
+			steps: [chunk("First.", "m1"), chunk("Second.", "m2"), chunk(" More.", "m2")],
+		});
+		await rig.brief("r1");
+		await rig.closed("r1");
+		expect(rig.posts("r1")[0]?.text).toBe("First.\n\nSecond. More.");
 	});
 
 	it("never declines a question or answers it with content", async () => {
@@ -168,22 +211,23 @@ describe("the question card", () => {
 describe("questionPost and the handler", () => {
 	it("clips a choice past 200 characters, drops empty ones, and makes the id the wire's", () => {
 		const long = "x".repeat(205);
-		const post = questionPost(
+		const { answer, post } = questionPost(
 			{ id: "a b/c", prompt: "Q?", choices: [long, " ", "ok"], multiSelect: false },
 			"",
 			true,
 		);
+		expect(answer).toBeUndefined();
 		expect(post.text).toBe(`Q?\n\n${CHOICES_LEFT_OUT_LINE}`);
 		expect(post.question).toEqual({
 			id: "a_b_c",
 			choices: ["x".repeat(200), "ok"],
 			multiSelect: false,
 		});
-		expect(questionPost({ ...QUESTION, id: "" }, "", true).question?.id).toBe("question");
+		expect(questionPost({ ...QUESTION, id: "" }, "", true).post.question?.id).toBe("question");
 	});
 
 	it("says choices were left out in the plain-text form too", () => {
-		const post = questionPost(
+		const { post } = questionPost(
 			{ ...QUESTION, choices: Array.from({ length: 11 }, (_, index) => `c${index}`) },
 			"Before.",
 			false,
@@ -192,6 +236,33 @@ describe("questionPost and the handler", () => {
 		expect(post.text).toContain("- c9");
 		expect(post.text).not.toContain("- c10");
 		expect(post.text).toContain(CHOICES_LEFT_OUT_LINE);
+	});
+
+	it("keeps the text written before a question OUT of the card's post (#3538)", () => {
+		const { answer, post } = questionPost(QUESTION, "The secret word is **FILE-KIWI**.", true);
+		expect(answer).toBe("The secret word is **FILE-KIWI**.");
+		expect(post.text).toBe(QUESTION.prompt);
+		expect(post.question?.choices).toEqual(QUESTION.choices);
+	});
+
+	it("drops the question the agent wrote out before asking it, with its list (#3538)", () => {
+		const written = `The amounts add up to 42.\n\n${QUESTION.prompt}\n- one\n- two`;
+		expect(questionPost(QUESTION, written, true).answer).toBe("The amounts add up to 42.");
+		expect(questionPost(QUESTION, `${QUESTION.prompt}\n- one`, true).answer).toBeUndefined();
+	});
+
+	it("keeps the prose written after the restated question's list (#3539 review)", () => {
+		const written = `Done.\n\n${QUESTION.prompt}\n1. one\n2) two\n* three\n\nI'll wait for your pick.`;
+		expect(withoutRestatedQuestion(written, QUESTION.prompt)).toBe(
+			"Done.\n\nI'll wait for your pick.",
+		);
+		expect(withoutRestatedQuestion(`${QUESTION.prompt}\nAfter.`, QUESTION.prompt)).toBe("After.");
+	});
+
+	it("keeps a prompt quoted inside a line, which is not a restatement (#3538)", () => {
+		const written = `You asked "${QUESTION.prompt}" earlier.`;
+		expect(withoutRestatedQuestion(written, QUESTION.prompt)).toBe(written);
+		expect(withoutRestatedQuestion("text", "  ")).toBe("text");
 	});
 
 	it("reads a throwing or empty mapping as no question", () => {

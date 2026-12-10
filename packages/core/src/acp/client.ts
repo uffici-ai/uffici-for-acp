@@ -132,9 +132,14 @@ function faultEnd(thrown: unknown, cause: DriftCause): TurnEnd {
 	return new TurnEnd("drift", { reason: "drift", cause });
 }
 
+/** What separates two of a turn's agent messages in its text (#3538). */
+export const MESSAGE_BREAK = "\n\n";
+
 /** What one prompt was doing when it returned. */
 export interface TurnCapture {
 	readonly chunks: string[];
+	/** The `messageId` the last text chunk carried, when the harness names messages. */
+	messageId?: string;
 	readonly parts: AcpValue[];
 	/** The root session's `session_info_update`s of the prompt, unread (#3258 requirement 16). */
 	readonly infoUpdates: AcpValue[];
@@ -1257,6 +1262,14 @@ export class AcpClient {
 		if (kind === "agent_message_chunk") {
 			const content = isObject(update.content) ? update.content : {};
 			if (content.type === "text" && typeof content.text === "string") {
+				// #3538: a new message (another `messageId`) starts a new paragraph, never glued
+				// to the end of the one before.
+				const messageId = typeof update.messageId === "string" ? update.messageId : undefined;
+				if (messageId !== undefined && messageId !== capture.messageId) {
+					// A capture's chunks are never cleared, so a message seen before means text before.
+					if (capture.messageId !== undefined) capture.chunks.push(MESSAGE_BREAK);
+					capture.messageId = messageId;
+				}
 				capture.chunks.push(content.text);
 				capture.parts.push(update);
 				return;
