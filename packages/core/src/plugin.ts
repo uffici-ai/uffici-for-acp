@@ -20,6 +20,7 @@
 import { writeSync } from "node:fs";
 import { AcpClient } from "./acp/client.ts";
 import { TurnRunner } from "./acp/turns.ts";
+import { PermissionGate } from "./approvals/gate.ts";
 import { instanceFrom } from "./entry.ts";
 import { registerFileTools } from "./files/tools.ts";
 import type {
@@ -156,6 +157,15 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 	// The one transport built (#3260): a package naming another seam gets no session.
 	const transport = options.transport ?? new AcpTransport(pluginVersion);
 	const settings = new HarnessSettingsState(pkg.settingsDeclaration, instance.dataDir);
+	// The `ask` of the request policy (#3418): reached only when `approvals()` answers `ask`.
+	const gate = new PermissionGate({
+		wire,
+		dataDir: instance.dataDir,
+		approvals: () => approvalsOf(settings),
+		log: wire.log,
+	});
+	// Before the turn runner's handler: the brief's features are known before its prompt.
+	wire.onBrief((frame) => gate.noteBrief(frame));
 	const client = new AcpClient({
 		pkg,
 		instance,
@@ -170,7 +180,7 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 		questionHandler: questionHandlerFor(pkg),
 		// The one implementer of the start's settings (#3258 requirement 33, #3431).
 		settings,
-		permissionPolicy: { approvals: () => approvalsOf(settings) },
+		permissionPolicy: gate,
 	});
 	const currentInstance = (): Instance => ({ ...instance, machine: facts });
 	// What the instance holds, reported whenever it may have changed (#3432). Each

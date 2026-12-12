@@ -14,6 +14,24 @@
  * token above all) can reach an error.
  */
 
+import approvalsClaimRequestOp from "./v1/ops/approvals.claim.request.schema.json" with {
+	type: "json",
+};
+import approvalsClaimResultOp from "./v1/ops/approvals.claim.result.schema.json" with {
+	type: "json",
+};
+import approvalsOpenRequestOp from "./v1/ops/approvals.open.request.schema.json" with {
+	type: "json",
+};
+import approvalsOpenResultOp from "./v1/ops/approvals.open.result.schema.json" with {
+	type: "json",
+};
+import approvalsReadRequestOp from "./v1/ops/approvals.read.request.schema.json" with {
+	type: "json",
+};
+import approvalsReadResultOp from "./v1/ops/approvals.read.result.schema.json" with {
+	type: "json",
+};
 import filesDownloadRequestOp from "./v1/ops/files.download.request.schema.json" with {
 	type: "json",
 };
@@ -93,6 +111,12 @@ const FRAME_DOCUMENTS = [
 ];
 
 const OP_DOCUMENTS = {
+	"approvals.claim.request": approvalsClaimRequestOp,
+	"approvals.claim.result": approvalsClaimResultOp,
+	"approvals.open.request": approvalsOpenRequestOp,
+	"approvals.open.result": approvalsOpenResultOp,
+	"approvals.read.request": approvalsReadRequestOp,
+	"approvals.read.result": approvalsReadResultOp,
 	"files.download.request": filesDownloadRequestOp,
 	"files.download.result": filesDownloadResultOp,
 	"files.folder.request": filesFolderRequestOp,

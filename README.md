@@ -53,13 +53,43 @@ Not yet:
 
 - **Settings from the portal.** There is no screen to change an agent's harness
   settings yet, and the instance runs the defaults.
-- **Approvals.** Nothing asks a person before a command runs; a command that needs more
-  than its confinement is refused.
+- **Approvals.** This release offers only the agent's default, `never`: nothing asks
+  a person before a command runs, and a command that needs more than its confinement is
+  refused. The plugin's side of asking is built and waits to be offered; what it will
+  and will not do is in [Approvals](#approvals).
 - **Removing a deleted conversation's local session.** Its session and working folder
   stay on the machine, in the companion's folder, until a person deletes them.
 - **Signing in through `uffici sign-in`.** Setup does not ask you to sign in yet, and
   `uffici sign-in` does not do it: sign the instance in with Codex's own command, as
   [Sign the instance in](#sign-the-instance-in) shows.
+
+## Approvals
+
+When an agent's approvals setting is offered and set to ask, a command the instance
+wants to run outside its sandbox is sent to Uffici as an approval, the turn ends, and
+the agent tells the person it asked. Every other request the instance makes — a file
+edit outside the folder, a network host — is refused, and the turn ends. What a person
+should know before allowing a command:
+
+- Only a person who manages agents can allow a command, and only once.
+- The command is shown whole, as the instance's request carries it — never a shortened
+  title.
+- An allowed command runs with the full rights of the account the agent runs under. It
+  can use the network, read and change that account's files — including the sign-in
+  and Uffici key of every agent that runs under the same account — and run programs
+  the agent wrote.
+- A program the command starts can keep running after the agent restarts.
+- After an allowed command the plugin stops the instance and rebuilds its
+  configuration before anything else runs. What the command changed elsewhere is not
+  undone, and the instance's own files in its home — its conversation histories, its
+  sign-in, its databases — are never rebuilt.
+- The plugin lets the command run only when the instance asks for exactly the same
+  text again. Whether the model repeats an allowed command byte for byte is the
+  model's; the plugin cannot make it so.
+- An allowance not used within Uffici's window is gone, and the agent asks again. One
+  that was being used when its answer was lost, or when the plugin stopped, is spent.
+- The plugin keeps only the approvals' identifiers on the machine, never a command's
+  text, and never writes a command into its logs.
 
 ## Requirements
 

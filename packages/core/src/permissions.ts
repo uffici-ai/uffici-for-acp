@@ -30,7 +30,11 @@ export interface HarnessRequestPolicy {
 		session: HarnessSession,
 		request: PermissionRequest,
 		kind: PermissionKind,
+		/** The package's classification: its `action` is what an approval is opened and claimed for. */
+		classified?: ClassifiedPermission,
 	): Promise<HarnessRequestAnswer>;
+	/** Writes the policy's own counts line(s); called with the core's `counts` line. */
+	flushCounts?(): void;
 }
 
 /** What the client does with the request; it acts on this and on nothing else. */
@@ -104,7 +108,7 @@ export async function answerHarnessRequest(
 	if (policy?.ask === undefined) return { act: "unavailable" };
 	let answer: HarnessRequestAnswer;
 	try {
-		answer = await policy.ask(session, request, classified.kind);
+		answer = await policy.ask(session, request, classified.kind, classified);
 	} catch {
 		return { act: "unavailable" };
 	}

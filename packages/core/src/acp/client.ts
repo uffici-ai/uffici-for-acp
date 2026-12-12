@@ -356,6 +356,11 @@ export class AcpClient {
 
 	/** The `counts` line: counts outside any request, only when one is non-zero. */
 	flushCounts(): void {
+		try {
+			this.options.permissionPolicy?.flushCounts?.();
+		} catch {
+			// A policy's line is never the reason the core's is lost.
+		}
 		if (this.counts.empty) return;
 		this.log.info("counts", { event: "counts", ...this.counts.attrs() });
 		this.counts.clear();
@@ -1384,7 +1389,9 @@ export class AcpClient {
 	): Promise<void> {
 		let classified: ClassifiedPermission;
 		try {
-			classified = this.pkg.classifyPermissionRequest(pending.request);
+			classified = this.pkg.classifyPermissionRequest(pending.request, {
+				folder: session.conversation.folder,
+			});
 			if (!PERMISSION_KINDS.includes(classified.kind)) classified = { kind: "other" };
 		} catch {
 			classified = { kind: "other" };

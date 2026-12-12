@@ -93,6 +93,9 @@ export const OP_FEATURES: Readonly<Record<string, string>> = {
 	"files.folder": "conversationFolders",
 	"status.report": "statusReport",
 	"instance.report": "instanceReport",
+	"approvals.open": "approvals",
+	"approvals.read": "approvals",
+	"approvals.claim": "approvals",
 };
 
 /** The companion's feature that lets the plugin call `instance.report` (#3432). */

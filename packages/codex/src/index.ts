@@ -17,6 +17,7 @@ import {
 	type LogEntry,
 	type MachineFacts,
 	NotImplemented,
+	type PermissionContext,
 	type PermissionRequest,
 	type Settings,
 	type TurnOutcome,
@@ -221,7 +222,8 @@ export function createCodexPackage(options: HomeOptions) {
 		removeSession: () => notYet("removeSession"),
 		// #3388 requirement 5 is owed: the core's cancel ends the turn; the session stays open.
 		stopTurn: async (_session: HarnessSession) => {},
-		classifyPermissionRequest: (request: PermissionRequest) => classifyPermissionRequest(request),
+		classifyPermissionRequest: (request: PermissionRequest, context?: PermissionContext) =>
+			classifyPermissionRequest(request, context),
 		answerUnexpectedRequest: (request: PermissionRequest) => {
 			if (served !== undefined) recordRunningDrift(served.dataDir, "permission_request");
 			return answerUnexpectedRequest(request);

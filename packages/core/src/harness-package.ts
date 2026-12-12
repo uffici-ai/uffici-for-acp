@@ -156,6 +156,12 @@ export interface HarnessSession {
 	send(method: string, params: Readonly<Record<string, AcpValue>>): Promise<AcpValue>;
 }
 
+/** What the core knows of the session a permission request arrived on. */
+export interface PermissionContext {
+	/** The session's working folder (absolute). */
+	readonly folder: string;
+}
+
 /** The conversation a session is opened for. */
 export interface ConversationRef {
 	readonly conversationId: string;
@@ -391,8 +397,14 @@ export interface HarnessPackage {
 	removeSession(sessionId: string): Promise<void>;
 	/** Called last by the core's turn end, after the cancel and the pending answers. */
 	stopTurn(session: HarnessSession): Promise<void>;
-	/** One of the seven permission kinds, the action's text, and the allow-once option. */
-	classifyPermissionRequest(request: PermissionRequest): ClassifiedPermission;
+	/**
+	 * One of the seven permission kinds, the action's text, and the allow-once option.
+	 * `context` names the session's working folder, when the core knows it.
+	 */
+	classifyPermissionRequest(
+		request: PermissionRequest,
+		context?: PermissionContext,
+	): ClassifiedPermission;
 	/** End the turn, or decline this one request once and let the turn go on. */
 	answerUnexpectedRequest(
 		request: PermissionRequest,

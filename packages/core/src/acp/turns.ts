@@ -363,6 +363,16 @@ export class TurnRunner {
 			text = joinText(text, prompted.text);
 			if (prompted.relay !== undefined && relay === undefined && !request.closed) {
 				relay = prompted.relay;
+				// A command allowed earlier in this turn (#3418): the rebuild comes BEFORE the
+				// relay's prompt — no prompt of any session until a restart has started — and the
+				// loop reopens the session the restart closed.
+				if (capture.approved === true) {
+					capture.approved = false;
+					const rebuilt = await this.client.rebuildAfterApproval();
+					if (!rebuilt.started) {
+						throw new TurnEnd("drift", { reason: "drift", cause: "home", reported: true });
+					}
+				}
 				continue;
 			}
 			this.finish(request, prompted.row, {

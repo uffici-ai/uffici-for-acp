@@ -6,6 +6,7 @@
  * never used twice across them.
  */
 
+import { approvalsLine } from "../approvals/gate.ts";
 import type { Instance, SettingDeclaration } from "../harness-package.ts";
 import { harnessSettingsLine } from "./settings-line.ts";
 
@@ -21,7 +22,7 @@ export const DOCTOR_LINE_ID = /^[a-z][a-z0-9_]{0,31}$/;
 
 /** The core's own lines for a package's settings declaration, in the order they print. */
 export function coreDoctorLines(declaration: readonly SettingDeclaration[]): readonly DoctorLine[] {
-	return [harnessSettingsLine(declaration)];
+	return [harnessSettingsLine(declaration), approvalsLine(declaration)];
 }
 
 /** The core's own lines, in the order they print (against an empty declaration). */
