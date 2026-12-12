@@ -135,6 +135,8 @@ describe("uffici-plugin.json", () => {
 			run: { command: ["node", "${pluginDir}/index.js"], env: {}, passEnv: ["USER", "LANG"] },
 			notice: "NOTICE.txt",
 			instanceHome: "instances/codex",
+			// The folders under the person's home the harness keeps credentials in (#3431).
+			denyRoots: ["~/.codex", "~/.claude"],
 			// The settings a person may change on the agent's page; `approvals` offers `never`
 			// alone until the approval path is released.
 			settings: [

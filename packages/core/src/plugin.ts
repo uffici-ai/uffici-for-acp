@@ -25,13 +25,25 @@ import { registerFileTools } from "./files/tools.ts";
 import type {
 	AgentEnvironment,
 	HarnessPackage,
+	Instance,
 	LogEntry,
 	MachineFacts,
+	SettingsInForce,
+	SignInState,
 } from "./harness-package.ts";
 import { openLocalLog } from "./log/local-file.ts";
 import { registerMemoryTools } from "./memory/tools.ts";
 import { questionHandlerFor } from "./questions.ts";
 import { SessionStore } from "./sessions/store.ts";
+import {
+	approvalsOf,
+	bootChoice,
+	HarnessSettingsState,
+	readKeptSettings,
+	removeKeptSettings,
+	SETTINGS_BLOCK_FEATURE,
+	SettingsApplier,
+} from "./settings.ts";
 import { AcpTransport } from "./tools/acp-transport.ts";
 import type { ToolTransport } from "./tools/transport.ts";
 import { PLUGIN_VERSION } from "./version.ts";
@@ -88,10 +100,21 @@ export function agentEnvironment(env: NodeJS.ProcessEnv): AgentEnvironment {
 	return out;
 }
 
-/** The machine facts a companion's hello carries; the workspace when it names one. */
+/** The machine facts a companion's hello carries: the workspace and the deny roots it names. */
 export function machineFactsOf(hello: Frame | undefined): MachineFacts {
 	const workspace = hello?.workspace;
-	return typeof workspace === "string" && workspace !== "" ? { workspace } : {};
+	const machine = hello?.machine;
+	const roots =
+		typeof machine === "object" && machine !== null
+			? (machine as Record<string, unknown>).denyRoots
+			: undefined;
+	const denyRoots = Array.isArray(roots)
+		? roots.filter((root): root is string => typeof root === "string" && root !== "")
+		: [];
+	return {
+		...(typeof workspace === "string" && workspace !== "" ? { workspace } : {}),
+		...(denyRoots.length > 0 ? { denyRoots } : {}),
+	};
 }
 
 /** The assembled program, for its owner to run and a test to drive. */
@@ -99,6 +122,10 @@ export interface Plugin {
 	readonly wire: WireClient;
 	readonly client: AcpClient;
 	readonly runner: TurnRunner;
+	/** The agent's harness settings on this machine (#3431). */
+	readonly settings: HarnessSettingsState;
+	/** Waits until a settings block being applied settled; for tests. */
+	settled(): Promise<void>;
 	/** Connects and runs until stopped; resolves to the exit code. */
 	run(): Promise<number>;
 }
@@ -128,6 +155,7 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 	let facts: MachineFacts = {};
 	// The one transport built (#3260): a package naming another seam gets no session.
 	const transport = options.transport ?? new AcpTransport(pluginVersion);
+	const settings = new HarnessSettingsState(pkg.settingsDeclaration, instance.dataDir);
 	const client = new AcpClient({
 		pkg,
 		instance,
@@ -140,7 +168,67 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 		tools: { transport, wire, ledger: wire.ledger },
 		// Registered, so the client advertises the form elicitation (#3262 requirement 10).
 		questionHandler: questionHandlerFor(pkg),
+		// The one implementer of the start's settings (#3258 requirement 33, #3431).
+		settings,
+		permissionPolicy: { approvals: () => approvalsOf(settings) },
 	});
+	const currentInstance = (): Instance => ({ ...instance, machine: facts });
+	// What the instance holds, reported whenever it may have changed (#3432). Each
+	// report is numbered when triggered and gathers its facts asynchronously; one
+	// finishing after a newer report was already handed to the wire is dropped, so two
+	// close triggers never send out of order and an older, slower report can never be
+	// the last one the companion keeps. A package call that hangs holds back only its
+	// own report.
+	let reportsTriggered = 0;
+	let reportHandedOn = 0;
+	const report = (): void => {
+		reportsTriggered += 1;
+		const sequence = reportsTriggered;
+		void (async () => {
+			const at = currentInstance();
+			let own: SettingsInForce | undefined;
+			try {
+				own = pkg.settingsInForce(at);
+			} catch {
+				own = undefined;
+			}
+			let signInState: SignInState;
+			try {
+				signInState = await pkg.signInState(at);
+			} catch {
+				signInState = "unknown";
+			}
+			const settingsInForce = settings.compose(own, client.promptsInFlight());
+			try {
+				wire.setInstanceModel((await pkg.versions(at)).model);
+			} catch {
+				// The next hello keeps the model it had.
+			}
+			if (sequence < reportHandedOn) return;
+			reportHandedOn = sequence;
+			await wire.reportInstance({ signInState, settingsInForce });
+		})();
+	};
+	const applier = new SettingsApplier({
+		state: settings,
+		pkg,
+		instance: currentInstance,
+		client,
+		clock,
+		log: wire.log,
+		report,
+	});
+	// A block received before the boot finished waits for it; the newest wins.
+	let booting = true;
+	let beforeBoot: { value: unknown } | undefined;
+	const receiveBlock = (value: unknown): void => {
+		if (booting) {
+			beforeBoot = { value };
+			return;
+		}
+		applier.receive(value);
+	};
+	wire.onSettings((frame) => receiveBlock(frame));
 	// The memory and file tools' handlers replace the "not available" ones (#3262).
 	registerMemoryTools();
 	registerFileTools(pkg);
@@ -148,21 +236,74 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 	runner.attach();
 
 	let booted = false;
+	let bootDone: Promise<void> = Promise.resolve();
+	wire.onBrief(() => report());
 	wire.onGreeted((hello) => {
 		facts = machineFactsOf(hello);
-		if (booted) return;
+		if (booted) {
+			if (wire.features.has(SETTINGS_BLOCK_FEATURE)) {
+				settings.companionOutdated = false;
+				if (hello.harnessSettings !== undefined) receiveBlock(hello.harnessSettings);
+			}
+			report();
+			return;
+		}
 		booted = true;
+		// The block the first start runs (#3431 requirement 5).
+		const chosen = bootChoice(wire.features, hello.harnessSettings, instance.dataDir, wire.log);
+		if (chosen.companionOutdated) {
+			settings.companionOutdated = true;
+			settings.boot(undefined);
+		} else {
+			const kept = readKeptSettings(instance.dataDir);
+			const block = chosen.choice?.block;
+			if (
+				chosen.choice?.source === "companion" &&
+				kept !== undefined &&
+				block !== undefined &&
+				(kept.agentId !== block.agentId || kept.organizationId !== block.organizationId)
+			) {
+				removeKeptSettings(instance.dataDir);
+			}
+			settings.boot(chosen.choice);
+		}
 		// A boot that fails reports the instance not ready through readiness; the
 		// wire stays up so the companion hears why.
-		void client.boot().catch((thrown: unknown) => {
-			wire.log.error("plugin.boot_failed", {
-				event: "plugin.boot_failed",
-				errorName: thrown instanceof Error ? thrown.name : "unknown",
+		bootDone = client
+			.boot()
+			.then(async (result) => {
+				if (result.started && settings.source === "companion") await settings.persistKept();
+			})
+			.catch((thrown: unknown) => {
+				wire.log.error("plugin.boot_failed", {
+					event: "plugin.boot_failed",
+					errorName: thrown instanceof Error ? thrown.name : "unknown",
+				});
+			})
+			.finally(() => {
+				booting = false;
+				report();
+				const waiting = beforeBoot;
+				beforeBoot = undefined;
+				if (waiting !== undefined) applier.receive(waiting.value);
 			});
-		});
 	});
 
-	return { wire, client, runner, run: () => wire.connect() };
+	return {
+		wire,
+		client,
+		runner,
+		settings,
+		settled: async () => {
+			await bootDone;
+			let idle: Promise<void> | undefined;
+			while (idle !== applier.idle) {
+				idle = applier.idle;
+				await idle;
+			}
+		},
+		run: () => wire.connect(),
+	};
 }
 
 /** Runs the plugin for `pkg` and resolves to the process's exit code. */

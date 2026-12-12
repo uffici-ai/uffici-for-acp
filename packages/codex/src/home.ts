@@ -81,6 +81,8 @@ export interface HomeOptions {
 	readonly policyRoot?: string;
 	/** The Node runtime the adapter runs with; the plugin's own by default. */
 	readonly node?: string;
+	/** The operating-system user's home, for the deny list's `~/` entries; the OS's by default. */
+	readonly userHome?: string;
 }
 
 /** The instance home's paths and the data directory's files. */

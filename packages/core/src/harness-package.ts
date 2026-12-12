@@ -238,6 +238,26 @@ export interface HarnessVersions {
 	 * without it, the hello carries no `harnessSupport`.
 	 */
 	readonly lockedHarness?: string;
+	/**
+	 * The model id the instance runs, from the settings in force, when the package can
+	 * name one: the hello's `instance.model` (#3432). Never a placeholder.
+	 */
+	readonly model?: string;
+}
+
+/**
+ * One setting the package's manifest declares (#3254): its key, its type, its
+ * default. The core reads a declaration generically (#3431): it names no setting.
+ */
+export interface SettingDeclaration {
+	readonly key: string;
+	/** `enum` and `pathList` are read; any other type takes only its default. */
+	readonly type: string;
+	/** An `enum`'s values. */
+	readonly values?: readonly string[];
+	/** A `pathList`'s bound, held to 8 whatever it says. */
+	readonly maxItems?: number;
+	readonly default: unknown;
 }
 
 // ─── What the running instance holds ───────────────────────────────────────
@@ -341,6 +361,8 @@ export interface HarnessPackage {
 
 	// Settings.
 
+	/** The manifest's own `settings` declaration (#3254): what a block is checked against. */
+	readonly settingsDeclaration: readonly SettingDeclaration[];
 	/** Checks a new block against the manifest's; writes no file, never touches the adapter. */
 	applySettings(instance: Instance, settings: Settings): Promise<void>;
 	/** What the running instance holds, per key; never `null`. */
@@ -415,6 +437,7 @@ export const PACKAGE_MEMBERS = [
 	"reservedFolderNames",
 	"prepareFolder",
 	"ignoredNotifications",
+	"settingsDeclaration",
 	"applySettings",
 	"settingsInForce",
 	"checkBeforePrompt",

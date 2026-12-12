@@ -570,6 +570,7 @@ describe("the package's members", () => {
 			harness: "0.172.0",
 			adapter: "2.13.0",
 			lockedHarness: "0.172.0",
+			model: "gpt-6.2-sol",
 		});
 		expect(await pkg.confirmMode(session("agent"))).toEqual({ confirmed: false });
 		const folder = join(made.root, "conversation");

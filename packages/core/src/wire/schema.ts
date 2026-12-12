@@ -24,6 +24,12 @@ import filesFolderRequestOp from "./v1/ops/files.folder.request.schema.json" wit
 import filesFolderResultOp from "./v1/ops/files.folder.result.schema.json" with { type: "json" };
 import filesUploadRequestOp from "./v1/ops/files.upload.request.schema.json" with { type: "json" };
 import filesUploadResultOp from "./v1/ops/files.upload.result.schema.json" with { type: "json" };
+import instanceReportRequestOp from "./v1/ops/instance.report.request.schema.json" with {
+	type: "json",
+};
+import instanceReportResultOp from "./v1/ops/instance.report.result.schema.json" with {
+	type: "json",
+};
 import logsPushRequestOp from "./v1/ops/logs.push.request.schema.json" with { type: "json" };
 import logsPushResultOp from "./v1/ops/logs.push.result.schema.json" with { type: "json" };
 import memoryForgetRequestOp from "./v1/ops/memory.forget.request.schema.json" with {
@@ -67,6 +73,7 @@ import postFrame from "./v1/schema/post.schema.json" with { type: "json" };
 import readyFrame from "./v1/schema/ready.schema.json" with { type: "json" };
 import releaseFrame from "./v1/schema/release.schema.json" with { type: "json" };
 import resultFrame from "./v1/schema/result.schema.json" with { type: "json" };
+import settingsFrame from "./v1/schema/settings.schema.json" with { type: "json" };
 
 const FRAME_DOCUMENTS = [
 	ackFrame,
@@ -82,6 +89,7 @@ const FRAME_DOCUMENTS = [
 	readyFrame,
 	releaseFrame,
 	resultFrame,
+	settingsFrame,
 ];
 
 const OP_DOCUMENTS = {
@@ -91,6 +99,8 @@ const OP_DOCUMENTS = {
 	"files.folder.result": filesFolderResultOp,
 	"files.upload.request": filesUploadRequestOp,
 	"files.upload.result": filesUploadResultOp,
+	"instance.report.request": instanceReportRequestOp,
+	"instance.report.result": instanceReportResultOp,
 	"logs.push.request": logsPushRequestOp,
 	"logs.push.result": logsPushResultOp,
 	"memory.forget.request": memoryForgetRequestOp,
@@ -123,6 +133,8 @@ export const APPLIED_KEYWORDS = [
 	"properties",
 	"required",
 	"additionalProperties",
+	"maxProperties",
+	"propertyNames",
 	"items",
 	"minItems",
 	"maxItems",
@@ -217,7 +229,11 @@ export function unknownKeywords(): string[] {
 				for (const sub of Object.values(value as Record<string, unknown>)) walk(sub);
 			} else if (["oneOf", "anyOf", "allOf"].includes(keyword)) {
 				for (const sub of value as unknown[]) walk(sub);
-			} else if (["items", "not", "if", "then", "else", "additionalProperties"].includes(keyword)) {
+			} else if (
+				["items", "not", "if", "then", "else", "additionalProperties", "propertyNames"].includes(
+					keyword,
+				)
+			) {
 				walk(value);
 			}
 		}
@@ -385,6 +401,15 @@ function validObject(
 	if (
 		Array.isArray(s.required) &&
 		!s.required.every((key) => Object.hasOwn(value, key as string))
+	) {
+		return false;
+	}
+	if (typeof s.maxProperties === "number" && Object.keys(value).length > s.maxProperties) {
+		return false;
+	}
+	if (
+		s.propertyNames !== undefined &&
+		!Object.keys(value).every((key) => valid(s.propertyNames as Schema, key, root))
 	) {
 		return false;
 	}

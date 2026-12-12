@@ -37,7 +37,13 @@ describe("runEntry", () => {
 			token: FIXTURE_TOKEN,
 			contextBudgetTokens: 45_000,
 			processId: hello.processId,
-			capabilities: { conversationFolders: true, prefetchAttachments: { maxBytes: 26_214_400 } },
+			capabilities: {
+				conversationFolders: true,
+				prefetchAttachments: { maxBytes: 26_214_400 },
+				harnessSettings: {},
+			},
+			// No adapter version and no model from the test package: an empty `instance`.
+			instance: {},
 		});
 		expect(hello.processId).toMatch(/^[0-9a-f]{32}$/);
 	});

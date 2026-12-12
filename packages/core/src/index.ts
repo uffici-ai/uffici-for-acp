@@ -26,10 +26,17 @@ export { AI_IDENTITY_LINES } from "./ai-identity.ts";
 export { type CallErrorClass, INSTRUCTIONS } from "./call-instructions.ts";
 export {
 	CORE_DOCTOR_LINES,
+	coreDoctorLines,
 	DOCTOR_LINE_ID,
 	type DoctorLine,
 	doctorLineProblems,
 } from "./doctor/lines.ts";
+export {
+	harnessSettingsLine,
+	harnessSettingsText,
+	RESET_SETTINGS_FLAG,
+	resetSettings,
+} from "./doctor/settings-line.ts";
 export {
 	type EntryOptions,
 	EXIT,
@@ -95,6 +102,27 @@ export {
 } from "./prompt/system.ts";
 export { RECHECK_MS, reasonFor } from "./readiness.ts";
 export { DiskFull, SessionStore } from "./sessions/store.ts";
+export {
+	APPROVALS_KEY,
+	approvalsOf,
+	bootChoice,
+	changedKeys,
+	defaultSettings,
+	HarnessSettingsState,
+	PATH_ENTRY_MAX_BYTES,
+	PATH_LIST_MAX_ITEMS,
+	RESET_SETTINGS_COMMAND,
+	readBlock,
+	readKeptSettings,
+	removeKeptSettings,
+	SETTINGS_BLOCK_FEATURE,
+	SETTINGS_FILE,
+	SettingsApplier,
+	type SettingsBlock,
+	sameSettings,
+	type ValidatedSettings,
+	validateSettings,
+} from "./settings.ts";
 export { ACP_MCP_VERSION, AcpTransport } from "./tools/acp-transport.ts";
 export {
 	callAnswer,
@@ -139,6 +167,7 @@ export {
 	type Clock,
 	type DoneOutcome,
 	type Frame,
+	INSTANCE_REPORT_FEATURE,
 	MAX_CALLS_IN_FLIGHT,
 	MAX_POST_TEXT_CHARS,
 	OUTDATED_COMPANION_SENTENCE,
@@ -153,5 +182,12 @@ export {
 	type WireClientOptions,
 } from "./wire/client.ts";
 export { type HelloDrift, PREFETCH_MAX_BYTES } from "./wire/hello.ts";
+export {
+	boundInstanceFacts,
+	boundInstanceReport,
+	INSTANCE_REPORT_FILE,
+	type InstanceFacts,
+	type InstanceReport,
+} from "./wire/instance-report.ts";
 export { LEDGER_FILE, RequestLedger } from "./wire/ledger.ts";
 export { readWireToken, WIRE_TOKEN_FILE_VARIABLE, WireTokenUnavailable } from "./wire/token.ts";

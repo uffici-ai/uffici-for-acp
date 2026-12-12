@@ -35,6 +35,9 @@ const IMPLEMENTED: readonly string[] = [
 	"reservedFolderNames",
 	"prepareFolder",
 	"withheldPlatformTools",
+	"settingsDeclaration",
+	"applySettings",
+	"settingsInForce",
 	// The trial's reduced members: #3387, #3388 and #3431 own what is still owed of each.
 	"ignoredNotifications",
 	"checkBeforePrompt",

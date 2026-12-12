@@ -36,6 +36,12 @@ import {
 	newProcessId,
 	pluginHello,
 } from "./hello.ts";
+import {
+	boundInstanceFacts,
+	boundInstanceReport,
+	type InstanceReport,
+	writeInstanceReport,
+} from "./instance-report.ts";
 import { type ClosedOutcome, type ErrorClass, RequestLedger } from "./ledger.ts";
 import { hasOpSchema, validFrame, validOpPayload } from "./schema.ts";
 import { readWireToken } from "./token.ts";
@@ -86,7 +92,11 @@ export const OP_FEATURES: Readonly<Record<string, string>> = {
 	"files.upload": "files",
 	"files.folder": "conversationFolders",
 	"status.report": "statusReport",
+	"instance.report": "instanceReport",
 };
+
+/** The companion's feature that lets the plugin call `instance.report` (#3432). */
+export const INSTANCE_REPORT_FEATURE = "instanceReport";
 
 /** The feature each optional post field needs. */
 export const POST_FIELD_FEATURES = {
@@ -268,6 +278,8 @@ export class WireClient {
 	private readySent = false;
 	private desiredStatus: StatusReport | undefined;
 	private sentStatusKey: string | undefined;
+	private desiredInstance: InstanceReport | undefined;
+	private sentInstanceKey: string | undefined;
 
 	private readonly live = new Map<string, LiveRequest>();
 	private readonly calls = new Map<string, PendingCall>();
@@ -289,6 +301,7 @@ export class WireClient {
 	private readonly releaseHandlers: Handler<Frame>[] = [];
 	private readonly ackForcedHandlers: Handler<string>[] = [];
 	private readonly greetedHandlers: Handler<Frame>[] = [];
+	private readonly settingsHandlers: Handler<Frame>[] = [];
 	private wireLostHook: (() => void | Promise<void>) | undefined;
 	private readonly onSigterm = () => void this.close();
 
@@ -350,6 +363,10 @@ export class WireClient {
 	onRelease(handler: Handler<Frame>): void {
 		this.releaseHandlers.push(handler);
 	}
+	/** A `settings` frame (#3433): never answered. */
+	onSettings(handler: Handler<Frame>): void {
+		this.settingsHandlers.push(handler);
+	}
 	onAckForced(handler: Handler<string>): void {
 		this.ackForcedHandlers.push(handler);
 	}
@@ -392,6 +409,12 @@ export class WireClient {
 			this.say(`no hello was sent: ${missing} cannot be read, and no budget is invented`);
 			this.end(EXIT.failed);
 			return;
+		}
+		if (this.facts.droppedInstanceFields.length > 0) {
+			this.log.warn("acp.instance_fact_dropped", {
+				event: "acp.instance_fact_dropped",
+				fields: [...this.facts.droppedInstanceFields],
+			});
 		}
 		this.socket = socket;
 		(this.options.signals ?? process).on("SIGTERM", this.onSigterm);
@@ -596,6 +619,9 @@ export class WireClient {
 			case "result":
 				this.receiveResult(frame);
 				return;
+			case "settings":
+				this.emit(this.settingsHandlers, frame);
+				return;
 			default:
 				this.stats.ignoredFrames += 1;
 				this.log.debug("wire.frame_ignored", { type: String(frame.type) });
@@ -611,10 +637,12 @@ export class WireClient {
 		this.hello = deepFreeze(structuredClone(hello));
 		this.readySent = false;
 		this.sentStatusKey = undefined;
+		this.sentInstanceKey = undefined;
 		const missing = this.missingFeatures();
 		this.log.info("wire.connected", { features: features.length, missingRequired: missing.length });
 		if (this.readyWanted) this.sendReady();
 		void this.sendStatusIfOwed();
+		void this.sendInstanceIfOwed();
 		this.pump();
 		this.emit(this.greetedHandlers, this.hello);
 	}
@@ -654,6 +682,7 @@ export class WireClient {
 	ready(): void {
 		this.readyWanted = true;
 		if (this.greeted && !this.readySent) this.sendReady();
+		void this.sendInstanceIfOwed();
 	}
 
 	private sendReady(): void {
@@ -680,7 +709,69 @@ export class WireClient {
 						: { detail: status.detail }),
 				};
 		if (!status.ready) this.readyWanted = false;
-		return this.sendStatusIfOwed();
+		const sent = this.sendStatusIfOwed();
+		void this.sendInstanceIfOwed();
+		return sent;
+	}
+
+	/**
+	 * The instance's facts (#3432): `instance.report`, sent only to a companion whose
+	 * features name `instanceReport`, only after readiness spoke on this connection
+	 * (`ready` or a `status.report`), only when it differs from the last one sent, and
+	 * again after every reconnect. A part outside the wire's bounds is dropped, naming
+	 * the field. The last report sent is kept as `instance-report.json`.
+	 */
+	reportInstance(report: InstanceReport): Promise<void> {
+		this.desiredInstance = report;
+		return this.sendInstanceIfOwed();
+	}
+
+	private async sendInstanceIfOwed(): Promise<void> {
+		const wanted = this.desiredInstance;
+		if (wanted === undefined || !this.greeted || !this.featureSet.has(INSTANCE_REPORT_FEATURE)) {
+			return;
+		}
+		if (!this.readyWanted && this.desiredStatus === undefined) return;
+		const { payload, dropped } = boundInstanceReport(wanted);
+		const key = JSON.stringify(payload);
+		if (key === this.sentInstanceKey) return;
+		this.sentInstanceKey = key;
+		if (dropped.length > 0) {
+			this.log.warn("acp.instance_fact_dropped", {
+				event: "acp.instance_fact_dropped",
+				fields: [...dropped],
+			});
+		}
+		const answer = await this.call("instance.report", payload, { deadlineMs: PUSH_DEADLINE_MS });
+		if (!answer.ok) {
+			if (this.sentInstanceKey === key) this.sentInstanceKey = undefined;
+			return;
+		}
+		writeInstanceReport(this.options.instance.dataDir, payload);
+	}
+
+	/** The model the instance runs now, for the next hello's `instance.model` (#3432). */
+	setInstanceModel(model: string | undefined): void {
+		const facts = this.facts;
+		if (facts === undefined || model === facts.namedModel) return;
+		const bounded = boundInstanceFacts({
+			...(model === undefined ? {} : { model }),
+			...(facts.instance.adapterVersion === undefined
+				? {}
+				: { adapterVersion: facts.instance.adapterVersion }),
+		});
+		if (bounded.dropped.length > 0) {
+			this.log.warn("acp.instance_fact_dropped", {
+				event: "acp.instance_fact_dropped",
+				fields: [...bounded.dropped],
+			});
+		}
+		const { namedModel: _named, ...rest } = facts;
+		this.facts = {
+			...rest,
+			instance: bounded.instance,
+			...(model === undefined ? {} : { namedModel: model }),
+		};
 	}
 
 	private async sendStatusIfOwed(): Promise<void> {

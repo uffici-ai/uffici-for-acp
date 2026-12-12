@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 
 import type { HarnessPackage, Instance } from "../harness-package.ts";
 import { contextBudgetTokens } from "./budget.ts";
+import { boundInstanceFacts, type InstanceFacts } from "./instance-report.ts";
 
 /** The most a brief's attachments may be prefetched for, per brief: 25 MiB. */
 export const PREFETCH_MAX_BYTES = 26_214_400;
@@ -32,6 +33,12 @@ export interface HelloFacts {
 	readonly processId: string;
 	readonly harnessSupport?: { readonly range: string; readonly supported: boolean };
 	readonly drift?: HelloDrift;
+	/** The instance's facts (#3432), on every hello, each inside its bound. */
+	readonly instance: InstanceFacts;
+	/** The `instance` fields dropped as out of bounds, by name. */
+	readonly droppedInstanceFields: readonly string[];
+	/** The model the package named, before its bound: a change is what the client acts on. */
+	readonly namedModel?: string;
 }
 
 /** A process id: minted once per plugin process, so a restarted plugin presents a new one. */
@@ -94,6 +101,10 @@ export async function helloFacts(
 	}
 	const harnessVersion = clip(versions.harness) || "unknown";
 	const drift = boundDrift(options.drift);
+	const facts = boundInstanceFacts({
+		...(versions.model === undefined ? {} : { model: versions.model }),
+		...(versions.adapter === undefined ? {} : { adapterVersion: versions.adapter }),
+	});
 	return {
 		harness: clip(pkg.kind),
 		harnessVersion,
@@ -109,6 +120,9 @@ export async function helloFacts(
 					},
 				}),
 		...(drift === undefined ? {} : { drift }),
+		instance: facts.instance,
+		droppedInstanceFields: facts.dropped,
+		...(versions.model === undefined ? {} : { namedModel: versions.model }),
 	};
 }
 
@@ -126,7 +140,9 @@ export function pluginHello(facts: HelloFacts, token: string): Record<string, un
 		capabilities: {
 			conversationFolders: true,
 			prefetchAttachments: { maxBytes: PREFETCH_MAX_BYTES },
+			harnessSettings: {},
 		},
+		instance: { ...facts.instance },
 		...(facts.harnessSupport === undefined ? {} : { harnessSupport: facts.harnessSupport }),
 		...(facts.drift === undefined ? {} : { drift: facts.drift }),
 	};

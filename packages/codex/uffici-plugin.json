@@ -58,6 +58,7 @@
 	},
 	"notice": "NOTICE.txt",
 	"instanceHome": "instances/codex",
+	"denyRoots": ["~/.codex", "~/.claude"],
 	"settings": [
 		{
 			"key": "model",

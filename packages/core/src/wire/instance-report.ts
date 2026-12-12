@@ -1,0 +1,130 @@
+/**
+ * The instance's facts (#3432): the hello's `instance {model?, adapterVersion?}` and the
+ * `instance.report` call's `{signInState, settingsInForce?}`, each held to the wire's
+ * bounds BEFORE it leaves — a value outside them is DROPPED, naming the field (never
+ * the value), so a fact can never be the reason a hello or a report is refused.
+ *
+ * The last report sent is kept as `instance-report.json` in the data directory (mode
+ * 0600, temp + rename), for the doctor.
+ */
+
+import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { SettingsInForce, SignInState } from "../harness-package.ts";
+import { validOpPayload } from "./schema.ts";
+
+/** The hello's `instance.model` bound. */
+export const INSTANCE_MODEL_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
+/** The hello's `instance.adapterVersion` bound. */
+export const ADAPTER_VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,32}$/;
+const KEY_PATTERN = /^[a-z][A-Za-z0-9.]{0,63}$/;
+const VALUE_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
+
+/** The file in the data directory holding the last report sent. */
+export const INSTANCE_REPORT_FILE = "instance-report.json";
+
+export interface InstanceFacts {
+	readonly model?: string;
+	readonly adapterVersion?: string;
+}
+
+/** The hello's `instance`, each value inside its bound; `dropped` names what was not. */
+export function boundInstanceFacts(raw: InstanceFacts): {
+	readonly instance: InstanceFacts;
+	readonly dropped: readonly string[];
+} {
+	const dropped: string[] = [];
+	const out: { model?: string; adapterVersion?: string } = {};
+	if (raw.model !== undefined) {
+		if (INSTANCE_MODEL_PATTERN.test(raw.model)) out.model = raw.model;
+		else dropped.push("instance.model");
+	}
+	if (raw.adapterVersion !== undefined) {
+		if (ADAPTER_VERSION_PATTERN.test(raw.adapterVersion)) out.adapterVersion = raw.adapterVersion;
+		else dropped.push("instance.adapterVersion");
+	}
+	return { instance: out, dropped };
+}
+
+export interface InstanceReport {
+	readonly signInState: SignInState;
+	readonly settingsInForce?: SettingsInForce;
+}
+
+function boundKeys(
+	keys: SettingsInForce["keys"],
+	dropped: Set<string>,
+): Record<string, Record<string, unknown>> {
+	const out: Record<string, Record<string, unknown>> = {};
+	for (const [key, entry] of Object.entries(keys)) {
+		if (!KEY_PATTERN.test(key) || Object.keys(out).length >= 16) {
+			dropped.add("settingsInForce.keys");
+			continue;
+		}
+		const kept: Record<string, unknown> = { state: entry.state };
+		if (entry.reason !== undefined) kept.reason = entry.reason;
+		if (entry.value !== undefined) {
+			if (typeof entry.value === "string" && VALUE_PATTERN.test(entry.value)) {
+				kept.value = entry.value;
+			} else {
+				dropped.add("settingsInForce.keys.value");
+			}
+		}
+		if (entry.entries !== undefined) {
+			const entries = entry.entries.filter((item) => Number.isInteger(item.index));
+			if (entries.length > 8 || entries.length !== entry.entries.length) {
+				dropped.add("settingsInForce.keys.entries");
+			}
+			kept.entries = entries.slice(0, 8).map((item) => ({
+				index: item.index,
+				state: item.state,
+				...(item.reason === undefined ? {} : { reason: item.reason }),
+			}));
+		}
+		out[key] = kept;
+	}
+	return out;
+}
+
+/** A report held to the op's schema; a part outside it is dropped and named. */
+export function boundInstanceReport(report: InstanceReport): {
+	readonly payload: Record<string, unknown>;
+	readonly dropped: readonly string[];
+} {
+	const dropped = new Set<string>();
+	const payload: Record<string, unknown> = { signInState: report.signInState };
+	const inForce = report.settingsInForce;
+	if (inForce !== undefined) {
+		const candidate: Record<string, unknown> = {
+			revision: inForce.revision,
+			...(inForce.openAnswers === undefined ? {} : { openAnswers: inForce.openAnswers }),
+			...(inForce.lastRefused === undefined ? {} : { lastRefused: { ...inForce.lastRefused } }),
+			keys: boundKeys(inForce.keys, dropped),
+		};
+		if (validOpPayload("instance.report", "request", { ...payload, settingsInForce: candidate })) {
+			payload.settingsInForce = candidate;
+		} else {
+			dropped.add("settingsInForce");
+		}
+	}
+	return { payload, dropped: [...dropped].sort() };
+}
+
+/** Writes the last report sent; a disk that refuses never stops the plugin. */
+export function writeInstanceReport(
+	dataDir: string,
+	payload: Readonly<Record<string, unknown>>,
+): void {
+	if (dataDir === "") return;
+	try {
+		mkdirSync(dataDir, { recursive: true });
+		const path = join(dataDir, INSTANCE_REPORT_FILE);
+		const temporary = `${path}.${process.pid}.tmp`;
+		writeFileSync(temporary, `${JSON.stringify(payload)}\n`, { mode: 0o600 });
+		chmodSync(temporary, 0o600);
+		renameSync(temporary, path);
+	} catch {
+		// The report still went; only the doctor's copy is missing.
+	}
+}

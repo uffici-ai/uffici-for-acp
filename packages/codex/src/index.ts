@@ -14,7 +14,6 @@ import {
 	type HarnessPackage,
 	type HarnessSession,
 	type Instance,
-	InstanceNotReady,
 	type LogEntry,
 	type MachineFacts,
 	NotImplemented,
@@ -27,9 +26,8 @@ import { createActivityReader } from "./activity.ts";
 import {
 	type CodexSettings,
 	codexSettings,
-	DEFAULT_MODEL_ID,
-	DEFAULT_REASONING_EFFORT,
 	DEFAULT_SETTINGS,
+	InvalidSettings,
 	withheldFor,
 } from "./config.ts";
 import { classifyFailure } from "./failures.ts";
@@ -40,12 +38,13 @@ import {
 	disableOwnMemory,
 	type HomeOptions,
 	homePaths,
+	instancePlace,
 	layoutHome,
 	recordRunningDrift,
 	start,
 } from "./home.ts";
 import { modeConfirmed } from "./mode.ts";
-import { contextWindowFor } from "./model.ts";
+import { contextWindowFor, modelChoice } from "./model.ts";
 import {
 	installedVersion,
 	lockedVersions,
@@ -57,6 +56,17 @@ import { mapQuestion } from "./questions.ts";
 import { answerUnexpectedRequest, classifyPermissionRequest } from "./requests.ts";
 import { sandboxCheck } from "./sandbox-check.ts";
 import { sessionOptions } from "./session-options.ts";
+import {
+	type Alignment,
+	alignSessionOptions,
+	checkExtraFolders,
+	codexSettingsInForce,
+	type FolderVerdicts,
+	recheckFolders,
+	SETTINGS_DECLARATION,
+	userHomeOf,
+	withAcceptedFolders,
+} from "./settings.ts";
 import { setSessionTitle } from "./title.ts";
 
 /** The harness kind: the manifest's `harness` and the hello's. */
@@ -87,6 +97,19 @@ export function createCodexPackage(options: HomeOptions) {
 	let inForce: CodexSettings = DEFAULT_SETTINGS;
 	/** The instance the last start served, for drift raised while running. */
 	let served: Instance | undefined;
+	/** The extra folders' verdicts at the last start, by saved index. */
+	let folders: FolderVerdicts = { read: [], write: [] };
+	/** Entries found moved before a prompt: refused until the next apply (requirement 12). */
+	const moved = new Set<string>();
+	/** What the last session open found of the model and effort (requirement 13). */
+	let alignment: Alignment | undefined;
+	const checkFolders = (instance: Instance, settings: CodexSettings): FolderVerdicts =>
+		checkExtraFolders(settings, {
+			place: instancePlace(instance, options),
+			userHome: userHomeOf(options.userHome),
+			machineDenyRoots: instance.machine.denyRoots ?? [],
+			moved,
+		});
 
 	return {
 		kind: CODEX_KIND,
@@ -95,8 +118,26 @@ export function createCodexPackage(options: HomeOptions) {
 			env: Readonly<Record<string, string>>,
 			settings: Settings,
 		) => {
-			const command = await start(instance, env, settings, options);
-			inForce = codexSettings(settings);
+			let codex: CodexSettings | undefined;
+			try {
+				codex = codexSettings(settings);
+			} catch (thrown) {
+				if (!(thrown instanceof InvalidSettings)) throw thrown;
+				codex = undefined;
+			}
+			// An invalid block is refused by the start itself, as drift.
+			const verdicts = codex === undefined ? folders : checkFolders(instance, codex);
+			const command = await start(
+				instance,
+				env,
+				codex === undefined
+					? settings
+					: (withAcceptedFolders(codex, verdicts) as unknown as Settings),
+				options,
+			);
+			inForce = codex ?? DEFAULT_SETTINGS;
+			folders = verdicts;
+			alignment = undefined;
 			served = instance;
 			return command;
 		},
@@ -111,6 +152,10 @@ export function createCodexPackage(options: HomeOptions) {
 				harness: installedVersion(options.pluginDir, PROGRAM_PACKAGE) ?? locked.program,
 				adapter: locked.adapter,
 				lockedHarness: locked.program,
+				model:
+					typeof alignment?.model.value === "string"
+						? alignment.model.value
+						: modelChoice(inForce).id,
 			};
 		},
 		detectDrift: async (instance: Instance) => detectDrift(instance, options),
@@ -144,22 +189,27 @@ export function createCodexPackage(options: HomeOptions) {
 		},
 		// The adapter's two account notifications, dropped unread (#3387 requirement 12).
 		ignoredNotifications: IGNORED_NOTIFICATIONS,
-		applySettings: () => notYet("applySettings"),
-		settingsInForce: () => notYet("settingsInForce"),
-		// #3431 requirement 12 reduced: no extra folder is in force before settings reach the machine.
-		checkBeforePrompt: async (_instance: Instance) => ({ restart: false }),
-		// #3431 requirement 13 reduced: a session runs on the defaults, which are this
-		// package's; settings that name another model or effort are refused until #3431.
-		alignSession: async (_session: HarnessSession) => {
-			if (
-				inForce.model !== DEFAULT_MODEL_ID ||
-				inForce.reasoningEffort !== DEFAULT_REASONING_EFFORT
-			) {
-				throw new InstanceNotReady(
-					"drift",
-					"a model or effort other than the default is not applied yet",
-				);
-			}
+		// The manifest's own declaration: what the core checks a block against (#3431).
+		settingsDeclaration: SETTINGS_DECLARATION,
+		// Requirement 10: the block's check; it writes no file and touches no adapter.
+		applySettings: async (instance: Instance, settings: Settings) => {
+			const codex = codexSettings(settings);
+			moved.clear();
+			checkFolders(instance, codex);
+		},
+		// Requirement 14: what the running instance holds, per key; never a path.
+		settingsInForce: (_instance: Instance) =>
+			codexSettingsInForce(inForce, folders, alignment, modelChoice(inForce)),
+		// Requirement 12: an accepted folder that moved, vanished or stopped being a folder
+		// asks for the restart, after which it is refused.
+		checkBeforePrompt: async (_instance: Instance) => {
+			const found = recheckFolders(folders);
+			for (const key of found.moved) moved.add(key);
+			return { restart: found.changed };
+		},
+		// Requirement 13: the session's model, then its effort, after every open.
+		alignSession: async (session: HarnessSession) => {
+			alignment = await alignSessionOptions(session, inForce, modelChoice(inForce).id);
 		},
 		withheldPlatformTools: (_instance: Instance) => withheldFor(inForce),
 		turnLimitMs: () => TURN_LIMIT_MS,

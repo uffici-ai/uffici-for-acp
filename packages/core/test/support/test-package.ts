@@ -1,6 +1,13 @@
 /** A harness package defined only for the core's own tests: every member answers something plain. */
 
-import type { HarnessPackage } from "../../src/harness-package.ts";
+import type { HarnessPackage, SettingDeclaration } from "../../src/harness-package.ts";
+
+/** A declaration for the settings tests: an enum, a path list and the approvals key. */
+export const DECLARATION: readonly SettingDeclaration[] = [
+	{ key: "model", type: "enum", values: ["a", "b", "c"], default: "a" },
+	{ key: "folders", type: "pathList", maxItems: 8, default: [] },
+	{ key: "approvals", type: "enum", values: ["never", "ask"], default: "never" },
+];
 
 export function testPackage(overrides: Partial<HarnessPackage> = {}): HarnessPackage {
 	return {
@@ -19,6 +26,7 @@ export function testPackage(overrides: Partial<HarnessPackage> = {}): HarnessPac
 		reservedFolderNames: ["/settings.toml"],
 		prepareFolder: async () => ({ removed: 0 }),
 		ignoredNotifications: [],
+		settingsDeclaration: [],
 		applySettings: async () => {},
 		settingsInForce: () => ({ revision: 0, keys: {} }),
 		checkBeforePrompt: async () => ({ restart: false }),
