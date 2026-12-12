@@ -287,7 +287,14 @@ function remember(session: Session): void {
 
 function catalog(): Json[] {
 	return Object.entries(facts.modelCatalog as Record<string, { efforts: string[] }>).flatMap(
-		([id, entry]) => entry.efforts.map((effort) => ({ modelId: `${id}[${effort}]`, name: id })),
+		// The real adapter's shape (#3605): a display name and a description beside each id,
+		// which the plugin must never read or carry.
+		([id, entry]) =>
+			entry.efforts.map((effort) => ({
+				modelId: `${id}[${effort}]`,
+				name: `${id} (${effort})`,
+				description: `The vendor's words about ${id}.`,
+			})),
 	);
 }
 

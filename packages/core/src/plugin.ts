@@ -25,6 +25,7 @@ import { instanceFrom } from "./entry.ts";
 import { registerFileTools } from "./files/tools.ts";
 import type {
 	AgentEnvironment,
+	CatalogModel,
 	HarnessPackage,
 	Instance,
 	LogEntry,
@@ -154,6 +155,8 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 		...(options.signals === undefined ? {} : { signals: options.signals }),
 	});
 	let facts: MachineFacts = {};
+	/** The adapter's model catalog, as the package last folded it (#3605). */
+	let catalog: readonly CatalogModel[] | undefined;
 	// The one transport built (#3260): a package naming another seam gets no session.
 	const transport = options.transport ?? new AcpTransport(pluginVersion);
 	const settings = new HarnessSettingsState(pkg.settingsDeclaration, instance.dataDir);
@@ -181,6 +184,11 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 		// The one implementer of the start's settings (#3258 requirement 33, #3431).
 		settings,
 		permissionPolicy: gate,
+		// #3605: the adapter's catalog, reported whenever it differs (the wire compares).
+		onCatalog: (models) => {
+			catalog = models;
+			report();
+		},
 	});
 	const currentInstance = (): Instance => ({ ...instance, machine: facts });
 	// What the instance holds, reported whenever it may have changed (#3432). Each
@@ -216,7 +224,11 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 			}
 			if (sequence < reportHandedOn) return;
 			reportHandedOn = sequence;
-			await wire.reportInstance({ signInState, settingsInForce });
+			await wire.reportInstance({
+				signInState,
+				settingsInForce,
+				...(catalog === undefined ? {} : { models: catalog }),
+			});
 		})();
 	};
 	const applier = new SettingsApplier({
@@ -283,6 +295,8 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 			.boot()
 			.then(async (result) => {
 				if (result.started && settings.source === "companion") await settings.persistKept();
+				// #3605: the catalog at start, with no prompt; it reports through `onCatalog`.
+				if (result.started) await client.probeCatalog();
 			})
 			.catch((thrown: unknown) => {
 				wire.log.error("plugin.boot_failed", {

@@ -588,3 +588,18 @@ describe("the doctor line and the reset (requirements 17 and 20)", () => {
 		expect(readdirSync(dir)).toEqual([]);
 	});
 });
+
+describe("an enum fed by the harness's live catalog (#3605)", () => {
+	it("takes any value of its pattern, and refuses one outside it, its fixed list aside", () => {
+		const declaration = [
+			{ key: "model", type: "enum", values: ["a"], default: "a", valuePattern: /^[a-z0-9-]{1,8}$/ },
+		];
+		expect(validateSettings(declaration, { model: "new-one" })).toEqual({
+			settings: { model: "new-one" },
+			invalid: [],
+			unknown: [],
+		});
+		expect(validateSettings(declaration, { model: "Not One!" }).invalid).toEqual(["model"]);
+		expect(validateSettings(declaration, { model: 7 }).invalid).toEqual(["model"]);
+	});
+});

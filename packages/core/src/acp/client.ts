@@ -8,9 +8,13 @@
  * v1 schema of the protocol library's 2.12.0 line (`stable.ts`, held by a test).
  */
 
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { ActivityTracker } from "../activity.ts";
 import {
 	type AcpValue,
+	type CatalogModel,
 	type ClassifiedPermission,
 	type ConversationRef,
 	type FailureKind,
@@ -233,7 +237,17 @@ export interface AcpClientOptions {
 		readonly wire: ToolWire;
 		readonly ledger: OpenRequests;
 	};
+	/**
+	 * Hears the adapter's model catalog (#3605) each time the package folds one from a
+	 * session answer — every open's, and the catalog probe's.
+	 */
+	readonly onCatalog?: (models: readonly CatalogModel[]) => void;
 }
+
+/** The folder, inside the data directory, the catalog probe's session is opened in (#3605). */
+export const CATALOG_PROBE_FOLDER = "catalog-probe";
+/** How long the catalog probe waits for each of its two answers. */
+export const CATALOG_PROBE_TIMEOUT_MS = 30_000;
 
 function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -992,6 +1006,7 @@ export class AcpClient {
 			throw error;
 		}
 		stats.opens += 1;
+		this.noteCatalog(answer);
 		const record = isObject(answer) ? answer : {};
 		const id = how === "new" ? record.sessionId : sessionId;
 		if (typeof id !== "string" || id === "") {
@@ -1066,6 +1081,91 @@ export class AcpClient {
 			return (await this.pkg.checkBeforePrompt(this.instance())).restart === true;
 		} catch (thrown) {
 			throw faultEnd(thrown, "home");
+		}
+	}
+
+	/** Hands a session answer to the package's catalog fold; a fold that throws reports nothing. */
+	private noteCatalog(answer: unknown): void {
+		const fold = this.pkg.modelCatalog;
+		if (fold === undefined) return;
+		let models: readonly CatalogModel[] | undefined;
+		try {
+			models = fold(answer);
+		} catch {
+			models = undefined;
+		}
+		if (models !== undefined && models.length > 0) this.options.onCatalog?.(models);
+	}
+
+	/** `work`, or `undefined` once {@link CATALOG_PROBE_TIMEOUT_MS} passed first. */
+	private async bounded<T>(work: Promise<T>): Promise<T | undefined> {
+		let timer: unknown;
+		const timeout = new Promise<undefined>((resolve) => {
+			timer = this.clock.setTimeout(() => resolve(undefined), CATALOG_PROBE_TIMEOUT_MS);
+		});
+		try {
+			return await Promise.race([work, timeout]);
+		} finally {
+			this.clock.clearTimeout(timer);
+		}
+	}
+
+	/**
+	 * Reads the adapter's model catalog with no prompt and no model call (#3605): opens a
+	 * session in the data directory's own probe folder, hands its answer to the package's
+	 * fold, then deletes the session where the adapter can (it leaves no conversation
+	 * behind) and otherwise closes it. Never through the conversation sessions' map, never
+	 * with Uffici's tools. A package with no fold, an adapter not running, or an answer that
+	 * fails or never comes reads nothing; nothing here is ever a reason to stop the plugin.
+	 */
+	async probeCatalog(): Promise<void> {
+		if (this.pkg.modelCatalog === undefined || !this.adapterRunning) return;
+		const conn = this.conn;
+		if (conn === undefined) return;
+		const folder = join(this.options.instance.dataDir, CATALOG_PROBE_FOLDER);
+		let answer: unknown;
+		try {
+			mkdirSync(folder, { recursive: true, mode: 0o700 });
+			// Behind the package's folder check, as every open is.
+			await this.pkg.prepareFolder(folder);
+			const opening = conn.request("session/new", { cwd: folder, mcpServers: [] });
+			answer = await this.bounded(opening);
+			if (answer === undefined) {
+				// Timed out, still pending: a session the adapter opens LATE is released the
+				// moment it answers, so a slow adapter leaves no conversation behind either.
+				opening.then(
+					(late) => this.releaseProbeSession(conn, late),
+					() => {},
+				);
+			}
+		} catch {
+			this.counts.add("catalogProbesFailed");
+			return;
+		}
+		if (answer === undefined) {
+			this.counts.add("catalogProbesFailed");
+			return;
+		}
+		this.noteCatalog(answer);
+		await this.releaseProbeSession(conn, answer);
+	}
+
+	/**
+	 * Deletes the probe's session where the adapter can, else closes it — on the connection it
+	 * was opened on, and only while that connection is the adapter's. Never throws.
+	 */
+	private async releaseProbeSession(conn: JsonRpcConnection, answer: unknown): Promise<void> {
+		const sessionId = isObject(answer) ? answer.sessionId : undefined;
+		if (typeof sessionId !== "string" || sessionId === "" || this.conn !== conn) return;
+		const capabilities = this.sessionCapabilities();
+		try {
+			if (isObject(capabilities.delete)) {
+				await this.bounded(conn.request("session/delete", { sessionId }));
+			} else if (isObject(capabilities.close)) {
+				await this.bounded(conn.request("session/close", { sessionId }));
+			}
+		} catch {
+			// The probe's session stays with the adapter; the catalog was read.
 		}
 	}
 

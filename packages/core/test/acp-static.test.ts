@@ -128,7 +128,15 @@ describe("the ACP calls", () => {
 			expect(
 				found.map((site) => site.fn),
 				method,
-			).toEqual(["openGuarded"]);
+			).toEqual(method === "session/new" ? ["openGuarded", "probeCatalog"] : ["openGuarded"]);
+		}
+		// #3605: the catalog probe is the one other `session/new` — behind the package's folder
+		// check, in its own folder, with no tool server, no prompt and never a conversation.
+		const probe = body("acp/client.ts", "probeCatalog");
+		expect(probe.indexOf("this.pkg.prepareFolder(")).toBeGreaterThan(0);
+		expect(probe.indexOf("this.pkg.prepareFolder(")).toBeLessThan(probe.indexOf('"session/new"'));
+		for (const absent of ["session/prompt", "attachTools", "this.open.set", "this.store."]) {
+			expect(probe, absent).not.toContain(absent);
 		}
 		const text = body("acp/client.ts", "openGuarded");
 		const prepare = text.indexOf("this.prepare(");

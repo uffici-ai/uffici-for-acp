@@ -45,7 +45,7 @@ import {
 	start,
 } from "./home.ts";
 import { modeConfirmed } from "./mode.ts";
-import { contextWindowFor, modelChoice } from "./model.ts";
+import { type CatalogModel, contextWindowFor, foldModelCatalog, modelChoice } from "./model.ts";
 import {
 	installedVersion,
 	lockedVersions,
@@ -104,6 +104,8 @@ export function createCodexPackage(options: HomeOptions) {
 	const moved = new Set<string>();
 	/** What the last session open found of the model and effort (requirement 13). */
 	let alignment: Alignment | undefined;
+	/** The adapter's live model catalog, from its last session answer (#3605). */
+	let catalog: CatalogModel[] | undefined;
 	const checkFolders = (instance: Instance, settings: CodexSettings): FolderVerdicts =>
 		checkExtraFolders(settings, {
 			place: instancePlace(instance, options),
@@ -156,7 +158,7 @@ export function createCodexPackage(options: HomeOptions) {
 				model:
 					typeof alignment?.model.value === "string"
 						? alignment.model.value
-						: modelChoice(inForce).id,
+						: modelChoice(inForce, catalog).id,
 			};
 		},
 		detectDrift: async (instance: Instance) => detectDrift(instance, options),
@@ -200,7 +202,7 @@ export function createCodexPackage(options: HomeOptions) {
 		},
 		// Requirement 14: what the running instance holds, per key; never a path.
 		settingsInForce: (_instance: Instance) =>
-			codexSettingsInForce(inForce, folders, alignment, modelChoice(inForce)),
+			codexSettingsInForce(inForce, folders, alignment, modelChoice(inForce, catalog)),
 		// Requirement 12: an accepted folder that moved, vanished or stopped being a folder
 		// asks for the restart, after which it is refused.
 		checkBeforePrompt: async (_instance: Instance) => {
@@ -210,14 +212,26 @@ export function createCodexPackage(options: HomeOptions) {
 		},
 		// Requirement 13: the session's model, then its effort, after every open.
 		alignSession: async (session: HarnessSession) => {
-			alignment = await alignSessionOptions(session, inForce, modelChoice(inForce).id);
+			alignment = await alignSessionOptions(
+				session,
+				inForce,
+				modelChoice(inForce, catalog).id,
+				catalog,
+			);
 		},
 		withheldPlatformTools: (_instance: Instance) => withheldFor(inForce),
 		turnLimitMs: () => TURN_LIMIT_MS,
 		// #3387 requirement 10 reduced: the package never claims a sign-in it has not
 		// seen; a turn refused "auth required" closes as `not_signed_in` (classifyFailure).
 		signInState: async (_instance: Instance) => "unknown" as const,
-		contextWindowTokens: async (_instance: Instance) => contextWindowFor(inForce),
+		contextWindowTokens: async (_instance: Instance) => contextWindowFor(inForce, catalog),
+		// #3605: the adapter's own catalog, from its session answer — kept for the checks above
+		// and handed to the core, which reports it. Never Codex's own files, never a provider.
+		modelCatalog: (answer: unknown) => {
+			const folded = foldModelCatalog(answer);
+			if (folded !== undefined) catalog = folded;
+			return folded;
+		},
 		beforeFirstPrompt: async (session: HarnessSession) => setSessionTitle(session),
 		removeSession: () => notYet("removeSession"),
 		// #3388 requirement 5 is owed: the core's cancel ends the turn; the session stays open.

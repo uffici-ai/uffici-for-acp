@@ -38,6 +38,7 @@ const IMPLEMENTED: readonly string[] = [
 	"settingsDeclaration",
 	"applySettings",
 	"settingsInForce",
+	"modelCatalog",
 	// The trial's reduced members: #3387, #3388 and #3431 own what is still owed of each.
 	"ignoredNotifications",
 	"checkBeforePrompt",

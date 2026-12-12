@@ -53,7 +53,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function validValue(declaration: SettingDeclaration, value: unknown): boolean {
 	if (declaration.type === "enum") {
-		return typeof value === "string" && (declaration.values ?? []).includes(value);
+		if (typeof value !== "string") return false;
+		return declaration.valuePattern !== undefined
+			? declaration.valuePattern.test(value)
+			: (declaration.values ?? []).includes(value);
 	}
 	if (declaration.type === "pathList") {
 		const max = Math.min(declaration.maxItems ?? PATH_LIST_MAX_ITEMS, PATH_LIST_MAX_ITEMS);

@@ -167,6 +167,7 @@ export {
 	type Clock,
 	type DoneOutcome,
 	type Frame,
+	INSTANCE_MODELS_FEATURE,
 	INSTANCE_REPORT_FEATURE,
 	MAX_CALLS_IN_FLIGHT,
 	MAX_POST_TEXT_CHARS,

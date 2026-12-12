@@ -148,6 +148,12 @@ export interface SessionModeState {
 	readonly configOptions: AcpValue;
 }
 
+/** One model the adapter offers (#3605): its id and its reasoning efforts, in its order. */
+export interface CatalogModel {
+	readonly id: string;
+	readonly efforts: readonly string[];
+}
+
 /** A session, as a package's member sees it. */
 export interface HarnessSession {
 	readonly sessionId: string;
@@ -261,6 +267,12 @@ export interface SettingDeclaration {
 	readonly type: string;
 	/** An `enum`'s values. */
 	readonly values?: readonly string[];
+	/**
+	 * An `enum` whose values come from the harness's live catalog (#3605): any string
+	 * matching this pattern is a valid value here, and the package decides whether its
+	 * harness offers it (`not_offered`); `values` is then only the fallback list.
+	 */
+	readonly valuePattern?: RegExp;
 	/** A `pathList`'s bound, held to 8 whatever it says. */
 	readonly maxItems?: number;
 	readonly default: unknown;
@@ -388,6 +400,13 @@ export interface HarnessPackage {
 	signInState(instance: Instance): Promise<SignInState>;
 	/** The model's context window, or a thrown "unavailable"; never an invented number. */
 	contextWindowTokens(instance: Instance): Promise<number>;
+	/**
+	 * The models the adapter offers, folded from a session answer (#3605): ids and effort
+	 * tokens only, in the adapter's order; `undefined` when the answer carries none. The
+	 * core calls it with every open's answer and reports what it returns. Absent: the
+	 * package reports no catalog.
+	 */
+	modelCatalog?: (answer: AcpValue) => readonly CatalogModel[] | undefined;
 
 	// Turns.
 
@@ -458,6 +477,7 @@ export const PACKAGE_MEMBERS = [
 	"turnLimitMs",
 	"signInState",
 	"contextWindowTokens",
+	"modelCatalog",
 	"beforeFirstPrompt",
 	"removeSession",
 	"stopTurn",

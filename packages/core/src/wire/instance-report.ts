@@ -11,7 +11,7 @@
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { SettingsInForce, SignInState } from "../harness-package.ts";
+import type { CatalogModel, SettingsInForce, SignInState } from "../harness-package.ts";
 import { validOpPayload } from "./schema.ts";
 
 /** The hello's `instance.model` bound. */
@@ -20,6 +20,10 @@ export const INSTANCE_MODEL_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
 export const ADAPTER_VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,32}$/;
 const KEY_PATTERN = /^[a-z][A-Za-z0-9.]{0,63}$/;
 const VALUE_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
+/** The catalog's bounds (#3605): the op schema's. */
+const MODELS_MAX = 32;
+const EFFORTS_MAX = 8;
+const EFFORT_PATTERN = /^[a-z]{1,16}$/;
 
 /** The file in the data directory holding the last report sent. */
 export const INSTANCE_REPORT_FILE = "instance-report.json";
@@ -50,6 +54,41 @@ export function boundInstanceFacts(raw: InstanceFacts): {
 export interface InstanceReport {
 	readonly signInState: SignInState;
 	readonly settingsInForce?: SettingsInForce;
+	/** The adapter's model catalog (#3605), when the package read one. */
+	readonly models?: readonly CatalogModel[];
+}
+
+/** The catalog held to the op's bounds: a model or an effort outside them is dropped and named. */
+function boundModels(
+	models: readonly CatalogModel[],
+	dropped: Set<string>,
+): { id: string; efforts: string[] }[] {
+	const out: { id: string; efforts: string[] }[] = [];
+	for (const model of models) {
+		if (out.length >= MODELS_MAX) {
+			dropped.add("models");
+			break;
+		}
+		if (!VALUE_PATTERN.test(model.id) || out.some((kept) => kept.id === model.id)) {
+			dropped.add("models.id");
+			continue;
+		}
+		const efforts: string[] = [];
+		for (const effort of model.efforts) {
+			if (
+				efforts.length >= EFFORTS_MAX ||
+				!EFFORT_PATTERN.test(effort) ||
+				efforts.includes(effort)
+			) {
+				dropped.add("models.efforts");
+				continue;
+			}
+			efforts.push(effort);
+		}
+		// By name: an id and its efforts, never anything else the package may have kept.
+		out.push({ id: model.id, efforts });
+	}
+	return out;
 }
 
 function boundKeys(
@@ -87,8 +126,15 @@ function boundKeys(
 	return out;
 }
 
-/** A report held to the op's schema; a part outside it is dropped and named. */
-export function boundInstanceReport(report: InstanceReport): {
+/**
+ * A report held to the op's schema; a part outside it is dropped and named. `models` is
+ * sent only when `withModels` — the companion announced `instanceModels` (#3605); an older
+ * companion refuses the field.
+ */
+export function boundInstanceReport(
+	report: InstanceReport,
+	withModels = false,
+): {
 	readonly payload: Record<string, unknown>;
 	readonly dropped: readonly string[];
 } {
@@ -107,6 +153,10 @@ export function boundInstanceReport(report: InstanceReport): {
 		} else {
 			dropped.add("settingsInForce");
 		}
+	}
+	if (withModels && report.models !== undefined) {
+		const models = boundModels(report.models, dropped);
+		if (models.length > 0) payload.models = models;
 	}
 	return { payload, dropped: [...dropped].sort() };
 }

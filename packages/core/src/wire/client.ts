@@ -100,6 +100,8 @@ export const OP_FEATURES: Readonly<Record<string, string>> = {
 
 /** The companion's feature that lets the plugin call `instance.report` (#3432). */
 export const INSTANCE_REPORT_FEATURE = "instanceReport";
+/** The companion's feature that lets an `instance.report` carry `models` (#3605). */
+export const INSTANCE_MODELS_FEATURE = "instanceModels";
 
 /** The feature each optional post field needs. */
 export const POST_FIELD_FEATURES = {
@@ -735,7 +737,10 @@ export class WireClient {
 			return;
 		}
 		if (!this.readyWanted && this.desiredStatus === undefined) return;
-		const { payload, dropped } = boundInstanceReport(wanted);
+		const { payload, dropped } = boundInstanceReport(
+			wanted,
+			this.featureSet.has(INSTANCE_MODELS_FEATURE),
+		);
 		const key = JSON.stringify(payload);
 		if (key === this.sentInstanceKey) return;
 		this.sentInstanceKey = key;

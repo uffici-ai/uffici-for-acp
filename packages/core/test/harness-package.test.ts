@@ -55,7 +55,8 @@ describe("HarnessPackage", () => {
 		}
 		expect(PACKAGE_MEMBERS).not.toContain("sessionExists");
 		expect(Object.keys(testPackage()).sort()).toEqual(
-			PACKAGE_MEMBERS.filter((m) => m !== "logLineFilter").sort(),
+			// The optional members a package may leave out.
+			PACKAGE_MEMBERS.filter((m) => m !== "logLineFilter" && m !== "modelCatalog").sort(),
 		);
 	});
 

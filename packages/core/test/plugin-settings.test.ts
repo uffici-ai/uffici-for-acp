@@ -46,6 +46,15 @@ interface Options {
 	readonly adapter?: string;
 	/** The package's sign-in state; the test package's `unknown` when absent. */
 	readonly signInState?: () => Promise<"unknown" | "signed_in" | "not_signed_in">;
+	/**
+	 * #3605: the adapter's `session/new` answer carries this catalog (as `models`), the
+	 * adapter may delete a session, and the package folds the answer's `models` as is.
+	 */
+	readonly catalog?: readonly { id: string; efforts: string[] }[];
+	/** The adapter's `session/delete` capability beside a catalog; present unless `false`. */
+	readonly probeDelete?: boolean;
+	/** The probe's `session/new` fails. */
+	readonly probeFails?: boolean;
 }
 
 async function assembled(options: Options = {}) {
@@ -55,11 +64,35 @@ async function assembled(options: Options = {}) {
 			protocolVersion: 1,
 			agentCapabilities: {
 				loadSession: true,
-				sessionCapabilities: { resume: {}, close: {}, systemPrompt: {} },
+				sessionCapabilities: {
+					resume: {},
+					close: {},
+					systemPrompt: {},
+					...(options.catalog === undefined || options.probeDelete === false ? {} : { delete: {} }),
+				},
 				mcpCapabilities: { acp: true, http: true, sse: false },
 			},
 		},
 	});
+	if (options.catalog !== undefined) {
+		void agent.behave(
+			"session/new",
+			options.probeFails === true
+				? {
+						error: { code: -32603, message: "auth required" },
+					}
+				: {
+						result: {
+							sessionId: "probe-1",
+							models: options.catalog,
+							// The vendor's text an adapter sends beside its catalog: never reported.
+							description: "a vendor's words",
+						},
+					},
+		);
+		void agent.behave("session/delete", { result: {} });
+		void agent.behave("session/close", { result: {} });
+	}
 	const command = agent.command();
 	standIn = await CompanionStandIn.start({
 		hello: {
@@ -92,6 +125,12 @@ async function assembled(options: Options = {}) {
 		settingsInForce: () => ({ revision: 0, keys: { model: { state: "in_force", value: "a" } } }),
 		turnLimitMs: () => 300_000,
 		...(options.signInState === undefined ? {} : { signInState: options.signInState }),
+		...(options.catalog === undefined
+			? {}
+			: {
+					modelCatalog: (answer: unknown) =>
+						(answer as { models?: { id: string; efforts: string[] }[] }).models,
+				}),
 	});
 	plugin = createPlugin(pkg, {
 		env: { ...standIn.env(), PATH: "/usr/bin:/bin" },
@@ -265,5 +304,67 @@ describe("the instance's facts (#3432)", () => {
 		const made = await assembled({ features: [...ALL_FEATURES, "harnessSettings"] });
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(reports(made.companion)).toEqual([]);
+	});
+});
+
+describe("the model catalog (#3605), through the companion", () => {
+	const CATALOG = [
+		{ id: "model-a", efforts: ["low", "high"] },
+		{ id: "model-b", efforts: ["low"] },
+	];
+
+	it("reads the catalog at start with no prompt, reports it once, and deletes the probe's session", async () => {
+		const made = await assembled({
+			features: [...SETTINGS_FEATURES, "instanceModels"],
+			catalog: CATALOG,
+		});
+		await until(() => reports(made.companion).some((report) => report.models !== undefined));
+		const withModels = reports(made.companion).filter((report) => report.models !== undefined);
+		expect(withModels).toHaveLength(1);
+		expect(withModels[0]?.models).toEqual(CATALOG);
+		expect(JSON.stringify(withModels)).not.toContain("vendor");
+		const opened = agent?.calls("session/new") ?? [];
+		expect(opened).toHaveLength(1);
+		const params = opened[0]?.params as { cwd: string; mcpServers: unknown[] };
+		expect(params.cwd).toBe(join(made.dataDir, "catalog-probe"));
+		expect(params.mcpServers).toEqual([]);
+		await until(() => (agent?.calls("session/delete") ?? []).length === 1);
+		expect(agent?.calls("session/prompt")).toEqual([]);
+		// A second report for any other reason carries the same catalog, never a new copy.
+		made.companion.send({ v: 1, type: "settings", ...block(3, { model: "c" }) });
+		await until(() => reports(made.companion).length > withModels.length + 1);
+		const last = reports(made.companion).at(-1);
+		expect(last?.models).toEqual(CATALOG);
+	});
+
+	it("closes the probe's session where the adapter cannot delete one", async () => {
+		await assembled({
+			features: [...SETTINGS_FEATURES, "instanceModels"],
+			catalog: CATALOG,
+			probeDelete: false,
+		});
+		await until(() => (agent?.calls("session/close") ?? []).length === 1);
+		expect(agent?.calls("session/delete")).toEqual([]);
+	});
+
+	it("reports no catalog when the probe's open fails, and the plugin stays ready", async () => {
+		const made = await assembled({
+			features: [...SETTINGS_FEATURES, "instanceModels"],
+			catalog: CATALOG,
+			probeFails: true,
+		});
+		await until(() => (agent?.calls("session/new") ?? []).length === 1);
+		await until(() => reports(made.companion).length > 0);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(reports(made.companion).every((report) => report.models === undefined)).toBe(true);
+		expect(made.companion.framesOf("ready")).toHaveLength(1);
+	});
+
+	it("🔴 never sends the catalog to a companion without instanceModels", async () => {
+		const made = await assembled({ catalog: CATALOG });
+		await until(() => (agent?.calls("session/new") ?? []).length === 1);
+		await until(() => reports(made.companion).length > 0);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(reports(made.companion).every((report) => report.models === undefined)).toBe(true);
 	});
 });

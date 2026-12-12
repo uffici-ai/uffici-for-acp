@@ -39,7 +39,7 @@ import { fileURLToPath } from "node:url";
 // The prompt module alone: the probe runs under Node's type stripping, which the
 // barrel's classes do not survive.
 import { framePrompt, type PromptBlocks } from "@uffici-for-acp/core/prompt-frame";
-
+import { foldModelCatalog } from "../src/model.ts";
 import {
 	configFromEnv,
 	deferredNamespaces,
@@ -1032,15 +1032,9 @@ async function observePhases(options: ProbeOptions, obs: Observations): Promise<
 		obs.modeCurrent = modeOf(a);
 		obs.modelCurrent = configValue(a, "model");
 		obs.effortCurrent = configValue(a, "reasoning_effort");
-		const available = ((a.models as Json | undefined)?.availableModels ?? []) as Json[];
-		for (const model of available) {
-			const id = str(model.modelId) ?? "";
-			const match = id.match(/^(.*)\[([a-z]+)\]$/);
-			const name = match?.[1] ?? id;
-			const effort = match?.[2];
-			obs.catalog[name] ??= [];
-			if (effort !== undefined) obs.catalog[name]?.push(effort);
-		}
+		// #3605: the package's OWN fold, over the pinned adapter's real answer — the proof
+		// that what the plugin reports is the catalog the adapter offers.
+		for (const model of foldModelCatalog(a) ?? []) obs.catalog[model.id] = [...model.efforts];
 
 		// Title: set first on session B, so no title request may follow its turn.
 		obs.setTitle = await rig.acp.call("session/set_title", {

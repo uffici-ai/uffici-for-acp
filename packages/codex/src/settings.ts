@@ -31,7 +31,7 @@ import {
 	systemFilesystem,
 	TMP_ROOTS,
 } from "./config.ts";
-import { MODEL_TABLE } from "./model.ts";
+import { type CatalogModel, modelEfforts, modelKnown } from "./model.ts";
 
 /** The package manifest's own `denyRoots` (#3254): folders under the person's home. */
 export const MANIFEST_DENY_ROOTS: readonly string[] =
@@ -299,21 +299,31 @@ export interface Alignment {
 	readonly reasoningEffort: SettingInForce;
 }
 
-/** The efforts a model takes: the table's, narrowed by the session's offer when it names one. */
-function effortsFor(model: string, offered: string[] | undefined): readonly string[] {
-	const table = MODEL_TABLE.find((entry) => entry.id === model)?.reasoningEfforts ?? [];
-	return offered === undefined ? table : table.filter((effort) => offered.includes(effort));
+/**
+ * The efforts a model takes: the live catalog's once one was read, else the table's
+ * (#3605), narrowed by the session's offer when it names one.
+ */
+function effortsFor(
+	model: string,
+	offered: string[] | undefined,
+	catalog: readonly CatalogModel[] | undefined,
+): readonly string[] {
+	const known = modelEfforts(model, catalog);
+	return offered === undefined ? known : known.filter((effort) => offered.includes(effort));
 }
 
 /**
  * Requirement 13: sets the session's model, then its effort, to the settings in force
  * after EVERY open (a loaded or resumed session runs on the defaults), and reads both
- * back. A session offering no `model` option gets nothing sent.
+ * back. A session offering no `model` option gets nothing sent. A model and an effort are
+ * checked against the adapter's live catalog once one was read, never the manifest's fixed
+ * list (#3605 requirement 10).
  */
 export async function alignSessionOptions(
 	session: HarnessSession,
 	settings: CodexSettings,
 	configuredModel: string,
+	catalog?: readonly CatalogModel[],
 ): Promise<Alignment> {
 	const before = configOptionsOf(session.modeState.configOptions);
 	const modelOption = before.find((option) => option.id === MODEL_OPTION_ID);
@@ -325,7 +335,7 @@ export async function alignSessionOptions(
 	}
 	const offeredModels = offeredValues(modelOption);
 	const modelOffered =
-		MODEL_TABLE.some((entry) => entry.id === settings.model) &&
+		modelKnown(settings.model, catalog) &&
 		(offeredModels === undefined || offeredModels.includes(settings.model));
 	const model = modelOffered ? settings.model : DEFAULT_MODEL_ID;
 	let after: ConfigOption[] = before;
@@ -339,7 +349,7 @@ export async function alignSessionOptions(
 	};
 	await set(MODEL_OPTION_ID, model);
 	const effortOption = after.find((option) => option.id === EFFORT_OPTION_ID);
-	const efforts = effortsFor(model, offeredValues(effortOption));
+	const efforts = effortsFor(model, offeredValues(effortOption), catalog);
 	const effortTaken = efforts.includes(settings.reasoningEffort);
 	const effort = effortTaken
 		? settings.reasoningEffort
@@ -416,7 +426,20 @@ export function userHomeOf(override: string | undefined): string {
 	return override ?? homedir();
 }
 
+/**
+ * The keys whose values come from the adapter's live catalog (#3605 requirement 10): any
+ * value of this shape reaches the package, which checks it against the catalog it read
+ * (`not_offered` otherwise); the manifest's list is the fallback until one was read.
+ */
+const CATALOG_VALUE_PATTERNS: Readonly<Record<string, RegExp>> = {
+	model: /^[A-Za-z0-9._:-]{1,64}$/,
+	reasoningEffort: /^[a-z]{1,16}$/,
+};
+
 /** The manifest's own `settings` declaration: what the core checks a block against. */
 export const SETTINGS_DECLARATION: readonly SettingDeclaration[] = (
 	manifest as { settings: SettingDeclaration[] }
-).settings;
+).settings.map((declaration) => {
+	const pattern = CATALOG_VALUE_PATTERNS[declaration.key];
+	return pattern === undefined ? declaration : { ...declaration, valuePattern: pattern };
+});
