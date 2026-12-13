@@ -59,6 +59,7 @@ import {
 import { mapQuestion } from "./questions.ts";
 import { answerUnexpectedRequest, classifyPermissionRequest } from "./requests.ts";
 import { sandboxCheck } from "./sandbox-check.ts";
+import { recordSessionMode } from "./session-mode.ts";
 import { sessionOptions } from "./session-options.ts";
 import { removeSessionStore } from "./session-store.ts";
 import {
@@ -231,16 +232,13 @@ export function createCodexPackage(
 			signIn.opened(served?.dataDir);
 			const confirmed = modeConfirmed(session.modeState);
 			if (!confirmed && served !== undefined) recordRunningDrift(served.dataDir, "mode");
+			// #3387 requirement 14: the doctor's `session_mode` line reads the last answer.
+			if (served !== undefined) recordSessionMode(served.dataDir, confirmed);
 			return { confirmed };
 		},
 		reservedFolderNames: RESERVED_FOLDER_NAMES,
-		prepareFolder: async (folder: string) => {
-			const answer = await prepareFolder(folder);
-			if (answer.removed > 0 && served !== undefined) {
-				recordRunningDrift(served.dataDir, "folder_reserved");
-			}
-			return answer;
-		},
+		// What it removed is counted per turn by the core, never recorded as drift (#3636).
+		prepareFolder: (folder: string) => prepareFolder(folder),
 		// The adapter's two account notifications, dropped unread (#3387 requirement 12).
 		ignoredNotifications: IGNORED_NOTIFICATIONS,
 		// The manifest's own declaration: what the core checks a block against (#3431).
@@ -306,7 +304,7 @@ export function createCodexPackage(
 		},
 		classifyFailure: (turn: TurnOutcome) => {
 			const kind = classifyFailure(turn);
-			if (kind === "not_signed_in" || kind === "sign_in_expired") signIn.refused();
+			if (kind === "not_signed_in" || kind === "sign_in_expired") signIn.refused(served?.dataDir);
 			return kind;
 		},
 		restartsMessage: (update: unknown) => restartsMessage(update),

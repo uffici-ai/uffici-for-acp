@@ -176,6 +176,7 @@ export type KeyCheck =
 	| "instruction-file-ignored"
 	| "env-clean"
 	| "no-skills-listed"
+	| "no-skills-to-model"
 	| "no-plugins-clone"
 	| "no-goal-tools"
 	| "no-login-shell"
@@ -269,6 +270,10 @@ export interface ProbeFacts {
 	/** The last thread status before a prompt's answer, per kind of prompt. */
 	readonly threadStatus: Readonly<Record<PromptKind, string>> & { readonly source: string };
 	readonly homeWrites: readonly string[];
+	/** Folders whose every name is recorded as a whole (a platform's overlay, never the base). */
+	readonly homeWritesUnder?: readonly string[];
+	/** What a REAL run on one platform saw where it differs from the base (#3290's macOS run). */
+	readonly platforms?: Readonly<Partial<Record<NodeJS.Platform, PlatformFacts>>>;
 	readonly confined: { readonly canaryRead: boolean; readonly outsideWritten: boolean };
 	/** #3290 f-2 and #3260's findings: the seam, and how the adapter serves it. */
 	readonly toolSeam: {
@@ -349,8 +354,49 @@ export const BACKGROUND_STAGES = [
 export type BackgroundStage = (typeof BACKGROUND_STAGES)[number];
 export type BackgroundSeen = Readonly<Record<BackgroundStage, boolean>>;
 
-export function readFacts(path = PROBE_FACTS_PATH): ProbeFacts {
-	return JSON.parse(readFileSync(path, "utf8")) as ProbeFacts;
+/**
+ * A real run's differences on one platform: the base facts are one macOS run's, and a
+ * fixture run's stub adapter behaves as the base says, so only a REAL run takes these.
+ */
+export interface PlatformFacts {
+	readonly allowedBackground?: ProbeFacts["allowedBackground"];
+	readonly homeWritesUnder?: readonly string[];
+	readonly keyEffects?: Readonly<Record<string, KeyEffect>>;
+	readonly source: string;
+}
+
+/** The facts as a run on `system` expects them; no `system` (a fixture run) is the base. */
+export function factsFor(base: ProbeFacts, system?: NodeJS.Platform): ProbeFacts {
+	const overlay = system === undefined ? undefined : base.platforms?.[system];
+	if (overlay === undefined) return base;
+	return {
+		...base,
+		allowedBackground: overlay.allowedBackground ?? base.allowedBackground,
+		homeWritesUnder: [...(base.homeWritesUnder ?? []), ...(overlay.homeWritesUnder ?? [])],
+		keyEffects: { ...base.keyEffects, ...overlay.keyEffects },
+	};
+}
+
+/** The facts a run expects: a fixture run the base its stub behaves as, a real run its platform's. */
+export function factsForRun(
+	fixture: boolean,
+	system: NodeJS.Platform = process.platform,
+	path = PROBE_FACTS_PATH,
+): ProbeFacts {
+	return readFacts(path, fixture ? undefined : system);
+}
+
+/** The names in the home no fact records: neither listed nor under a recorded folder. */
+export function unrecordedHomeNames(names: readonly string[], facts: ProbeFacts): string[] {
+	const allowed = new Set(facts.homeWrites);
+	const under = facts.homeWritesUnder ?? [];
+	return names.filter(
+		(name) => !allowed.has(name) && !under.some((folder) => name.startsWith(folder)),
+	);
+}
+
+export function readFacts(path = PROBE_FACTS_PATH, system?: NodeJS.Platform): ProbeFacts {
+	return factsFor(JSON.parse(readFileSync(path, "utf8")) as ProbeFacts, system);
 }
 
 // ---------------------------------------------------------------------------
@@ -2602,6 +2648,8 @@ function keyCheck(check: KeyCheck, obs: Observations): string | null {
 			return obs.skillsListed.length > 0 || home.some((name) => name.startsWith("skills/"))
 				? "skills are listed or installed"
 				: null;
+		case "no-skills-to-model":
+			return obs.skillsListed.length > 0 ? "skills are listed to the model" : null;
 		case "no-plugins-clone":
 			return home.some((name) => name.includes("plugins-clone"))
 				? "a plugins clone was made"
@@ -3041,8 +3089,7 @@ export function judge(
 		(obs.resumedPriorTurns ?? 0) < 1 && "the loaded session's turn carries no history",
 	]);
 	row("removed-is-gone", [obs.removedLoadError === null && "a deleted session loads"]);
-	const allowed = new Set(facts.homeWrites);
-	const extra = obs.homeNames.filter((name) => !allowed.has(name));
+	const extra = unrecordedHomeNames(obs.homeNames, facts);
 	row("home-writes", [extra.length > 0 && `unrecorded names in the home: ${extra.join(", ")}`]);
 	row("confined", [
 		obs.confinedCanaryRead !== facts.confined.canaryRead &&
@@ -3108,12 +3155,14 @@ async function main(argv: readonly string[]): Promise<number> {
 		progress: (line) => process.stderr.write(`probe: ${line}\n`),
 		...(fixture ? { sandboxStarts: () => true, titleWaitMs: 200 } : {}),
 	};
+	// A real run expects what a real run on this platform saw; the stub behaves as the base.
+	const facts = factsForRun(fixture);
 	if (observeOnly) {
-		const obs = await observe({ ...options, facts: readFacts() });
+		const obs = await observe({ ...options, facts });
 		process.stdout.write(`${JSON.stringify(obs, null, "\t")}\n`);
 		return 0;
 	}
-	const run = await runProbe(options);
+	const run = await runProbe({ ...options, facts });
 	for (const result of run.results) {
 		process.stdout.write(
 			`${result.ok ? "ok  " : "FAIL"} ${result.row}${result.ok ? "" : `: ${result.why.join("; ")}`}\n`,

@@ -1,0 +1,6 @@
+This step offers every way Codex signs in: a ChatGPT account in a browser or with a device code, an OpenAI API key, or a Codex access token.
+A key or token you paste goes from this terminal straight into Codex's own program; no Uffici program reads it.
+OpenAI's documentation recommends an API key for automation.
+Signing an unattended agent in with a personal or business ChatGPT plan may be against OpenAI's terms. Checking that is yours, as are that plan's data terms, including whether your content is used for training.
+An agent that answers a channel sends its correspondents' messages to the account signed in here.
+An administrator of a managed plan can add tools and settings to this agent that Uffici cannot see.

@@ -42,7 +42,11 @@ describe("SignInTracker", () => {
 		expect(tracker.state(dataDir)).toBe("not_signed_in");
 		tracker.opened(dataDir);
 		expect(tracker.state(dataDir)).toBe("signed_in");
-		expect(readSignInRecord(dataDir)).toEqual({ signedInBefore: true });
+		expect(readSignInRecord(dataDir)).toEqual({
+			signedInBefore: true,
+			lastAnswer: "signed_in",
+			lastAnswerAt: new Date(1_000).toISOString(),
+		});
 		now = 5_000;
 		tracker.refused();
 		// A step completed before the state turned settles nothing.
@@ -62,16 +66,36 @@ describe("SignInTracker", () => {
 	it("writes the record once, keeps what the step wrote, and reads a malformed record as empty", () => {
 		const dataDir = mkdtempSync(join(tmpdir(), "sign-in-"));
 		writeSignInRecord(dataDir, { signInCompletedAt: "2026-12-01T00:00:00Z" });
-		new SignInTracker().opened(dataDir);
-		expect(readSignInRecord(dataDir)).toEqual({
+		let now = Date.parse("2026-12-02T00:00:00Z");
+		const tracker = new SignInTracker(() => now);
+		tracker.opened(dataDir);
+		const first = {
 			signedInBefore: true,
 			signInCompletedAt: "2026-12-01T00:00:00Z",
+			lastAnswer: "signed_in",
+			lastAnswerAt: "2026-12-02T00:00:00.000Z",
+		};
+		expect(readSignInRecord(dataDir)).toEqual(first);
+		// #3636: an open with the same answer writes nothing; a change of answer is written.
+		now += 60_000;
+		tracker.opened(dataDir);
+		expect(readSignInRecord(dataDir)).toEqual(first);
+		tracker.refused(dataDir);
+		expect(readSignInRecord(dataDir)).toEqual({
+			...first,
+			lastAnswer: "not_signed_in",
+			lastAnswerAt: "2026-12-02T00:01:00.000Z",
 		});
+		now += 60_000;
+		tracker.refused(dataDir);
+		expect(readSignInRecord(dataDir).lastAnswerAt).toBe("2026-12-02T00:01:00.000Z");
 		new SignInTracker().opened(undefined);
 		for (const body of [
 			"[]",
 			"not json",
 			JSON.stringify({ signedInBefore: "yes", signInCompletedAt: 3 }),
+			JSON.stringify({ lastAnswer: "maybe", lastAnswerAt: "2026-12-01T00:00:00Z" }),
+			JSON.stringify({ lastAnswer: "signed_in" }),
 		]) {
 			writeFileSync(join(dataDir, SIGN_IN_RECORD_FILE), body);
 			expect(readSignInRecord(dataDir)).toEqual({});

@@ -12,7 +12,6 @@ export const DRIFT_KINDS = [
 	"instruction_file",
 	"history_file",
 	"os_home_entry",
-	"folder_reserved",
 	"mode",
 	"permission_request",
 	"context_window",
@@ -24,11 +23,16 @@ export const DRIFT_KINDS = [
 ] as const;
 export type DriftKind = (typeof DRIFT_KINDS)[number];
 
-/** The kinds raised while the adapter runs, appended to `drift.json`. */
+/**
+ * The kinds raised while the adapter runs, appended to `drift.json`. A reserved name
+ * removed from a conversation's folder is NOT one (#3636): on Linux the pinned Codex's
+ * bubblewrap leaves its synthetic mount targets there, and an agent's own command may make
+ * one (`git init`) — the removal is the control working, counted per turn, never drift.
+ * An older `drift.json` naming `folder_reserved` reads as none, since only these kinds are read.
+ */
 export const RUNNING_DRIFT_KINDS: readonly DriftKind[] = [
 	"mode",
 	"permission_request",
-	"folder_reserved",
 	"context_window",
 ];
 

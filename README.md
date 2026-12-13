@@ -190,20 +190,22 @@ running after you log out. If setup says that was refused, run
 
 ### Sign the instance in
 
-Sign the instance in once, before it answers, as the user who ran the install command.
-The command runs Codex's own sign-in inside the instance's home, never your own
-`~/.codex`. `--device-auth` prints a link and a code to enter on any device, which
-suits a machine with no browser; leave it out to sign in through a browser on this
-machine.
+Sign the instance in once, before it answers, as the user who ran the install command,
+in a terminal window:
 
 ```sh
-P=$(ls -d ~/.uffici/plugins/uffici-for-acp-codex/*/ | sort -V | tail -n 1)
-CODEX_HOME=~/.uffici/instances/codex/codex-home HOME=~/.uffici/instances/codex/os-home \
-  node "$P"node_modules/@openai/codex/bin/codex.js -c cli_auth_credentials_store=file login --device-auth
+uffici sign-in
 ```
 
-The sign-in stays in the instance's `codex-home`: Uffici never reads, holds or passes
-it. The account you sign in with is billed for what the instance's model uses.
+It prints a notice, then asks how Codex signs in: a ChatGPT account in a browser on this
+machine (offered on macOS, at the machine's own desktop) or with a code entered in a browser on
+any device, an OpenAI API key, or a Codex access token — or skip. Each way runs the release's
+own Codex `login` inside the instance's home, never your own `~/.codex`. A key or token is
+read with echo off by a system tool and handed straight to Codex; no Uffici program reads
+it. `uffici sign-in --print-command` prints the commands, one per way, to run yourself.
+
+The sign-in stays in a file in the instance's `codex-home`, never in the system's
+keychain: every way names that store. Uffici never reads, holds or passes it. The account you sign in with is billed for what the instance's model uses.
 
 ## Build from source
 

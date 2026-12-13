@@ -497,12 +497,12 @@ describe("the drift raised while running", () => {
 		layoutHome(made.instance, options);
 		recordRunningDrift(made.instance.dataDir, "mode", new Date("2026-12-05T00:00:00Z"));
 		recordRunningDrift(made.instance.dataDir, "mode");
-		recordRunningDrift(made.instance.dataDir, "folder_reserved");
+		recordRunningDrift(made.instance.dataDir, "permission_request");
 		expect(readRecordedDrift(made.instance.dataDir)).toEqual([
 			{ kind: "mode", firstSeen: "2026-12-05T00:00:00.000Z", count: 2 },
-			{ kind: "folder_reserved", firstSeen: expect.any(String), count: 1 },
+			{ kind: "permission_request", firstSeen: expect.any(String), count: 1 },
 		]);
-		expect(await detectDrift(made.instance, options)).toEqual(["folder_reserved", "mode"]);
+		expect(await detectDrift(made.instance, options)).toEqual(["mode", "permission_request"]);
 		await start(made.instance, ENV, {}, options);
 		expect(existsSync(join(made.instance.dataDir, DRIFT_FILE))).toBe(false);
 		expect(() => recordRunningDrift(made.instance.dataDir, "config_hash")).toThrow();

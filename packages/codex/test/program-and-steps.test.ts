@@ -577,12 +577,12 @@ describe("the package's members", () => {
 		expect(await pkg.confirmMode(session("agent"))).toEqual({ confirmed: false });
 		const folder = join(made.root, "conversation");
 		mkdirSync(join(folder, ".git"), { recursive: true });
+		const before = readRecordedDrift(made.instance.dataDir);
+		expect(before.map((entry) => entry.kind)).toEqual(["mode"]);
 		expect(await pkg.prepareFolder(folder)).toEqual({ removed: 1 });
 		expect(await pkg.prepareFolder(folder)).toEqual({ removed: 0 });
-		expect(readRecordedDrift(made.instance.dataDir).map((entry) => entry.kind)).toEqual([
-			"mode",
-			"folder_reserved",
-		]);
+		// #3636: a removed reserved name is the control working, never recorded as drift.
+		expect(readRecordedDrift(made.instance.dataDir)).toEqual(before);
 		expect(await pkg.sandboxCheck(made.instance)).toBe("does_not_confine");
 		await pkg.disableOwnMemory(made.instance);
 		expect(pkg.maxOpenSessions).toBe(MAX_OPEN_SESSIONS);

@@ -19,6 +19,8 @@ import { DEFAULT_MODEL_ID } from "./config.ts";
 import { homePaths, readRecordedDrift } from "./home.ts";
 import { MACHINE_POLICY_SENTENCE, machinePolicy } from "./policy.ts";
 import { ADAPTER_PACKAGE, installedVersion, lockedVersions, PROGRAM_PACKAGE } from "./program.ts";
+import { readSessionMode } from "./session-mode.ts";
+import { lastRecordedAnswer } from "./sign-in-state.ts";
 import { SANDBOX_CHECK_EXIT } from "./steps/sandbox-check.ts";
 
 /** What the lines read beyond the instance. */
@@ -32,6 +34,13 @@ export interface CodexDoctorOptions {
 }
 
 const NEXT_SETUP = "run uffici setup again";
+
+/**
+ * What a running drift kind means and what clears it (#3636): it was seen while the
+ * instance ran, and the instance's next start writes its configuration again and clears it.
+ */
+export const RUNNING_DRIFT_SENTENCE =
+	"recorded while the instance ran, against the configuration it was given; it clears when the instance next starts. If it is recorded again after that, send this output to Uffici.";
 
 /** The manifest's sentence for a step's exit code, read from the plugin's own manifest. */
 export function manifestFailureSentence(pluginDir: string, code: number): string | undefined {
@@ -65,6 +74,27 @@ export function codexDoctorLines(options: CodexDoctorOptions): readonly DoctorLi
 			},
 		},
 		{
+			id: "session_mode",
+			run: async (instance) => {
+				const mode = readSessionMode(instance.dataDir);
+				if (mode === undefined) {
+					return {
+						ok: true,
+						text: "session mode: not checked yet — it is checked when the agent next opens a conversation",
+					};
+				}
+				return mode.confirmed
+					? {
+							ok: true,
+							text: `session mode: the instance's own, at every open since ${mode.since.slice(0, 10)}`,
+						}
+					: {
+							ok: false,
+							text: `session mode: a conversation opened in another mode (since ${mode.since.slice(0, 10)}); it is checked again at every open — if it stays, send this output to Uffici`,
+						};
+			},
+		},
+		{
 			id: "sign_in",
 			run: async (instance) => {
 				const state = readInstanceReport(instance.dataDir)?.signInState;
@@ -72,6 +102,23 @@ export function codexDoctorLines(options: CodexDoctorOptions): readonly DoctorLi
 					return { ok: false, text: "sign-in: not signed in — run uffici sign-in" };
 				}
 				if (state === "signed_in") return { ok: true, text: "sign-in: signed in" };
+				// #3636: no answer yet in this plugin process — the last one, when there is one.
+				const last = lastRecordedAnswer(instance.dataDir);
+				// #3638 review: the record is written when the answer CHANGES, so its date is
+				// since when; and a refusal from an earlier process never fails the line — a
+				// person may have signed in since by hand, which nothing records.
+				if (last?.answer === "signed_in") {
+					return {
+						ok: true,
+						text: `sign-in: signed in since ${last.at.slice(0, 10)} (the adapter's last answer); confirmed again when the agent next opens a conversation`,
+					};
+				}
+				if (last?.answer === "not_signed_in") {
+					return {
+						ok: true,
+						text: `sign-in: not signed in since ${last.at.slice(0, 10)} (the adapter's last answer) — run uffici sign-in, unless it was signed in since; it is confirmed when the agent next opens a conversation`,
+					};
+				}
 				return {
 					ok: true,
 					text: "sign-in: not known yet — it is found when the agent next opens a conversation",
@@ -139,10 +186,17 @@ export function codexDoctorLines(options: CodexDoctorOptions): readonly DoctorLi
 		{
 			id: "drift",
 			run: async (instance) => {
-				const kinds = readRecordedDrift(instance.dataDir).map((entry) => entry.kind);
-				return kinds.length === 0
-					? { ok: true, text: "drift: none recorded" }
-					: { ok: false, text: `drift: ${kinds.join(", ")} — ${NEXT_SETUP}` };
+				const recorded = readRecordedDrift(instance.dataDir);
+				if (recorded.length === 0) return { ok: true, text: "drift: none recorded" };
+				// #3636: what was found, when, and what clears it — `uffici setup` never does;
+				// the instance's next start lays the configuration out again and clears it.
+				const found = recorded
+					.map(
+						({ kind, count, firstSeen }) =>
+							`${kind} (${count === 1 ? "once" : `${count} times`}, first seen ${firstSeen.slice(0, 10)})`,
+					)
+					.join(", ");
+				return { ok: false, text: `drift: ${found} — ${RUNNING_DRIFT_SENTENCE}` };
 			},
 		},
 		{

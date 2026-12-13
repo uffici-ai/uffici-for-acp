@@ -25,6 +25,7 @@ export const STEP_BUNDLES: Readonly<Record<string, string>> = {
 	"install.js": "install.ts",
 	"sandbox-check.js": "sandbox-check.ts",
 	"doctor.js": "doctor.ts",
+	"sign-in.js": "sign-in.ts",
 };
 
 /** The staged directory of `kind` under `out`. */
@@ -77,6 +78,7 @@ export async function buildAll(out = join(ROOT, "dist")): Promise<string[]> {
 		const sources: Record<string, string> = {
 			"uffici-plugin.json": join(pkg, "uffici-plugin.json"),
 			"NOTICE.txt": join(pkg, "NOTICE.txt"),
+			"SIGN-IN-NOTICE.txt": join(pkg, "SIGN-IN-NOTICE.txt"),
 			"package.json": join(pkg, "install", "package.json"),
 			"package-lock.json": join(pkg, "install", "package-lock.json"),
 			npmrc: join(pkg, "install", "npmrc"),

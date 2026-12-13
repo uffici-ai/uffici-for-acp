@@ -10,10 +10,10 @@
  * the content of a sign-in file — the package never opens one.
  */
 
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-
 import type { SignInState } from "@uffici-for-acp/core";
+import { writePrivateJson } from "./private-json.ts";
 
 /** The sign-in record in the data directory: whether a sign-in was ever seen, and when a step completed. */
 export const SIGN_IN_RECORD_FILE = "sign-in.json";
@@ -22,6 +22,14 @@ export interface SignInRecord {
 	readonly signedInBefore?: boolean;
 	/** When `uffici sign-in`'s step last completed, ISO 8601; written by that step. */
 	readonly signInCompletedAt?: string;
+	/**
+	 * The adapter's last answer and when it came (#3636), kept across a restart for the
+	 * doctor only: the live state reads `unknown` after a restart, since an answer a
+	 * previous process heard is no evidence about the credential now.
+	 */
+	readonly lastAnswer?: "signed_in" | "not_signed_in";
+	/** When {@link SignInRecord.lastAnswer} came, ISO 8601. */
+	readonly lastAnswerAt?: string;
 }
 
 /** The record, or an empty one when there is none or it cannot be read. */
@@ -35,6 +43,10 @@ export function readSignInRecord(dataDir: string): SignInRecord {
 			...(typeof raw.signInCompletedAt === "string"
 				? { signInCompletedAt: raw.signInCompletedAt }
 				: {}),
+			...((raw.lastAnswer === "signed_in" || raw.lastAnswer === "not_signed_in") &&
+			typeof raw.lastAnswerAt === "string"
+				? { lastAnswer: raw.lastAnswer, lastAnswerAt: raw.lastAnswerAt }
+				: {}),
 		};
 	} catch {
 		return {};
@@ -43,16 +55,8 @@ export function readSignInRecord(dataDir: string): SignInRecord {
 
 /** Writes the record whole; a disk that refuses costs only the record. */
 export function writeSignInRecord(dataDir: string, record: SignInRecord): void {
-	try {
-		mkdirSync(dataDir, { recursive: true });
-		const path = join(dataDir, SIGN_IN_RECORD_FILE);
-		const temporary = `${path}.${process.pid}.tmp`;
-		writeFileSync(temporary, `${JSON.stringify(record)}\n`, { mode: 0o600 });
-		chmodSync(temporary, 0o600);
-		renameSync(temporary, path);
-	} catch {
-		// The state in memory still holds.
-	}
+	// A refusing disk costs only the record: the state in memory still holds.
+	writePrivateJson(dataDir, SIGN_IN_RECORD_FILE, record);
 }
 
 /**
@@ -75,13 +79,30 @@ export class SignInTracker {
 		this.observed = { state: "signed_in" };
 		if (dataDir === undefined) return;
 		const record = readSignInRecord(dataDir);
-		if (record.signedInBefore !== true)
-			writeSignInRecord(dataDir, { ...record, signedInBefore: true });
+		// Written on a change of answer only, never once per open.
+		if (record.signedInBefore !== true || record.lastAnswer !== "signed_in") {
+			writeSignInRecord(dataDir, {
+				...record,
+				signedInBefore: true,
+				lastAnswer: "signed_in",
+				lastAnswerAt: new Date(this.now()).toISOString(),
+			});
+		}
 	}
 
 	/** The adapter refused a session open or a prompt "auth required". */
-	refused(): void {
-		this.observed = { state: "not_signed_in", at: this.now() };
+	refused(dataDir?: string): void {
+		const at = this.now();
+		this.observed = { state: "not_signed_in", at };
+		if (dataDir === undefined) return;
+		const record = readSignInRecord(dataDir);
+		if (record.lastAnswer !== "not_signed_in") {
+			writeSignInRecord(dataDir, {
+				...record,
+				lastAnswer: "not_signed_in",
+				lastAnswerAt: new Date(at).toISOString(),
+			});
+		}
 	}
 
 	/** The state, as requirement 10 derives it. */
@@ -97,4 +118,20 @@ export class SignInTracker {
 		}
 		return "not_signed_in";
 	}
+}
+
+/**
+ * The adapter's last answer from the record, for the doctor while the live state is
+ * `unknown` (#3636): none when there is none, or when a sign-in step completed after it.
+ */
+export function lastRecordedAnswer(
+	dataDir: string,
+): { readonly answer: "signed_in" | "not_signed_in"; readonly at: string } | undefined {
+	const record = readSignInRecord(dataDir);
+	if (record.lastAnswer === undefined || record.lastAnswerAt === undefined) return undefined;
+	const completed = record.signInCompletedAt;
+	if (completed !== undefined && Date.parse(completed) > Date.parse(record.lastAnswerAt)) {
+		return undefined;
+	}
+	return { answer: record.lastAnswer, at: record.lastAnswerAt };
 }

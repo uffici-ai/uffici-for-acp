@@ -15,12 +15,14 @@ import {
 } from "@uffici-for-acp/core";
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_MODEL_ID } from "../src/config.ts";
+import { DEFAULT_MODEL_ID, FIXED_MODE } from "../src/config.ts";
+import { RUNNING_DRIFT_SENTENCE } from "../src/doctor.ts";
 import { DRIFT_KINDS } from "../src/drift.ts";
-import { recordRunningDrift } from "../src/home.ts";
+import { DRIFT_FILE, recordRunningDrift } from "../src/home.ts";
 import { CODEX_DOCTOR_LINES, createCodexPackage } from "../src/index.ts";
 import { POLICY_DIR } from "../src/policy.ts";
 import { SETTINGS_DECLARATION } from "../src/settings.ts";
+import { readSignInRecord, SignInTracker, writeSignInRecord } from "../src/sign-in-state.ts";
 import { doctorMain } from "../src/steps/doctor.ts";
 import { CONFINING_PROGRAM, makeRig, type Rig, rigOptions } from "./support/plugin-dir.ts";
 
@@ -64,6 +66,7 @@ describe("the Codex doctor", () => {
 		expect(lines).toHaveLength(core.length + CODEX_DOCTOR_LINES.length);
 		expect(lines.slice(core.length).map((line) => line.split(":")[0])).toEqual([
 			"sandbox",
+			"session mode",
 			"sign-in",
 			"instance home",
 			"model",
@@ -133,12 +136,88 @@ describe("the Codex doctor", () => {
 		mkdirSync(policy, { recursive: true });
 		writeFileSync(join(policy, "managed_config.toml"), "");
 		const { code, lines } = await doctor(rig);
-		expect(lines).toContain("drift: permission_request — run uffici setup again");
+		// #3636: what was found and what clears it — never "run uffici setup again", which does not.
+		expect(lines.find((line) => line.startsWith("drift:"))).toBe(
+			`drift: permission_request (once, first seen ${new Date().toISOString().slice(0, 10)}) — ${RUNNING_DRIFT_SENTENCE}`,
+		);
 		expect(lines.find((line) => line.startsWith("versions:"))).toMatch(
 			/^versions: harness 0\.0\.1 \(the release locks .+\) — run uffici setup again$/,
 		);
 		expect(lines.find((line) => line.startsWith("machine policy:"))).toMatch(/Remove the policy/);
 		expect(code).toBe(1);
+	});
+
+	it("reports the session mode the running plugin last confirmed, failing only on another mode (#3387)", async () => {
+		const rig = await laidOut(CONFINING_PROGRAM);
+		report(rig, signedInWithDefault);
+		const line = async () => (await doctor(rig)).lines.find((l) => l.startsWith("session mode:"));
+		expect(await line()).toMatch(/^session mode: not checked yet/);
+		const pkg = createCodexPackage(rigOptions(rig));
+		await pkg.start(rig.instance, { PATH: "/usr/bin" }, {});
+		await pkg.confirmMode({
+			sessionId: "s",
+			modeState: { modes: { currentModeId: FIXED_MODE }, configOptions: [] },
+			send: async () => null,
+		});
+		expect(await line()).toBe(
+			`session mode: the instance's own, at every open since ${new Date().toISOString().slice(0, 10)}`,
+		);
+		await pkg.confirmMode({
+			sessionId: "s",
+			modeState: { modes: { currentModeId: "agent" }, configOptions: [] },
+			send: async () => null,
+		});
+		const off = await doctor(rig);
+		expect(off.lines.find((l) => l.startsWith("session mode:"))).toMatch(
+			/^session mode: a conversation opened in another mode .* send this output to Uffici$/,
+		);
+		expect(off.code).toBe(1);
+	});
+
+	it("🔴 says the adapter's last answer after a restart, while the live state is not known yet (#3636)", async () => {
+		const rig = await laidOut(CONFINING_PROGRAM);
+		report(rig, { ...signedInWithDefault, signInState: "unknown" });
+		const line = async () => (await doctor(rig)).lines.find((l) => l.startsWith("sign-in:"));
+		expect(await line()).toMatch(/^sign-in: not known yet/);
+		new SignInTracker(() => Date.parse("2026-12-13T08:00:00Z")).opened(rig.instance.dataDir);
+		expect(await line()).toBe(
+			"sign-in: signed in since 2026-12-13 (the adapter's last answer); confirmed again when the agent next opens a conversation",
+		);
+		new SignInTracker(() => Date.parse("2026-12-14T08:00:00Z")).refused(rig.instance.dataDir);
+		const refused = await doctor(rig);
+		expect(refused.lines).toContain(
+			"sign-in: not signed in since 2026-12-14 (the adapter's last answer) — run uffici sign-in, unless it was signed in since; it is confirmed when the agent next opens a conversation",
+		);
+		// 🔴 #3638 review: a refusal an earlier process heard never fails a machine a person
+		// may have signed in since, by hand.
+		expect(refused.code).toBe(0);
+		// A malformed completion time settles nothing: the last answer stands.
+		writeSignInRecord(rig.instance.dataDir, {
+			...readSignInRecord(rig.instance.dataDir),
+			signInCompletedAt: "not a time",
+		});
+		expect(await line()).toMatch(/^sign-in: not signed in since 2026-12-14/);
+		// A sign-in step completed after the refusal: the last answer no longer stands.
+		writeSignInRecord(rig.instance.dataDir, {
+			...readSignInRecord(rig.instance.dataDir),
+			signInCompletedAt: "2026-12-14T09:00:00Z",
+		});
+		expect(await line()).toMatch(/^sign-in: not known yet/);
+	});
+
+	it("🔴 passes the drift line when the only recorded drift is a reserved name an older plugin recorded (#3636)", async () => {
+		const rig = await laidOut(CONFINING_PROGRAM);
+		report(rig, signedInWithDefault);
+		mkdirSync(rig.instance.dataDir, { recursive: true });
+		writeFileSync(
+			join(rig.instance.dataDir, DRIFT_FILE),
+			JSON.stringify([
+				{ kind: "folder_reserved", firstSeen: "2026-12-13T09:00:00.000Z", count: 1 },
+			]),
+		);
+		const { code, lines } = await doctor(rig);
+		expect(lines).toContain("drift: none recorded");
+		expect(code).toBe(0);
 	});
 
 	it("fails the sandbox line with the manifest's own sentence when the sandbox cannot start", async () => {
