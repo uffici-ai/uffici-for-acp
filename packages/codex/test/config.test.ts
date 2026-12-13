@@ -397,7 +397,7 @@ describe("the default model and effort", () => {
 	it("are the manifest's settings defaults, and so is every other default", () => {
 		expect(defaults).toEqual(DEFAULT_SETTINGS);
 	});
-	it("offer no `ask` in the manifest's approvals values", () => {
-		expect(manifest.settings.find((s) => s.key === "approvals")?.values).toEqual(["never"]);
+	it("offer `ask` beside the default `never` in the manifest's approvals values (#3418)", () => {
+		expect(manifest.settings.find((s) => s.key === "approvals")?.values).toEqual(["never", "ask"]);
 	});
 });

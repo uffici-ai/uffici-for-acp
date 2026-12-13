@@ -89,7 +89,7 @@ export const EXPECTED_TOOLS = {
 export const WEB_SEARCH_VALUES = ["uffici", "codex", "none"] as const;
 /** The values `sandbox.network` takes. */
 export const NETWORK_VALUES = ["off", "on"] as const;
-/** The values `approvals` takes in this package's code; the manifest offers `never` alone. */
+/** The values `approvals` takes; the manifest offers both, and `never` is the default. */
 export const APPROVALS_VALUES = ["never", "ask"] as const;
 /** The bound on each path list (the manifest's `maxItems`). */
 export const MAX_EXTRA_FOLDERS = 8;

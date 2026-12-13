@@ -203,7 +203,7 @@ describe("uffici-plugin.json", () => {
 				{
 					key: "approvals",
 					type: "enum",
-					values: ["never"],
+					values: ["never", "ask"],
 					default: "never",
 					group: "advanced",
 					restart: true,
