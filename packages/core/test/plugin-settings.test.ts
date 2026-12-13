@@ -368,3 +368,131 @@ describe("the model catalog (#3605), through the companion", () => {
 		expect(reports(made.companion).every((report) => report.models === undefined)).toBe(true);
 	});
 });
+
+describe("a refresh of the model catalog (#3606), through the companion", () => {
+	const CATALOG = [
+		{ id: "model-a", efforts: ["low", "high"] },
+		{ id: "model-b", efforts: ["low"] },
+	];
+	const REFRESH_FEATURES = [...SETTINGS_FEATURES, "instanceModels", "catalogRefresh"];
+
+	function refreshes(companion: CompanionStandIn): unknown[] {
+		return reports(companion).map((report) => report.catalogRefresh);
+	}
+
+	async function booted(features: readonly string[] = REFRESH_FEATURES) {
+		const made = await assembled({ features, catalog: CATALOG });
+		await until(() => reports(made.companion).some((report) => report.models !== undefined));
+		await until(() => (agent?.calls("session/delete") ?? []).length === 1);
+		return made;
+	}
+
+	it("carries an empty catalogRefresh before the first answer", async () => {
+		const made = await booted();
+		expect(refreshes(made.companion).every((value) => JSON.stringify(value) === "{}")).toBe(true);
+	});
+
+	it("🔴 answers a refresh with an UNCHANGED catalog: one report, one probe, no prompt, the same adapter", async () => {
+		const made = await booted();
+		const before = reports(made.companion).length;
+		const pids = [...(agent?.pids ?? [])];
+		const revision = made.plugin.settings.heldRevision;
+		made.companion.send({ v: 1, type: "refresh", refreshId: 4 });
+		await until(() => reports(made.companion).length > before);
+		await made.plugin.settled();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const after = reports(made.companion).slice(before);
+		expect(after).toHaveLength(1);
+		// This machine's own verdict: its catalog did not change.
+		expect(after[0]?.catalogRefresh).toEqual({ answered: 4, changed: false });
+		expect(after[0]?.models).toEqual(CATALOG);
+		expect(agent?.calls("session/new")).toHaveLength(2);
+		await until(() => (agent?.calls("session/delete") ?? []).length === 2);
+		expect(agent?.calls("session/prompt")).toEqual([]);
+		expect(agent?.pids).toEqual(pids);
+		expect(new Set(agent?.received.map((record) => record.instance))).toEqual(new Set([0]));
+		expect(made.starts).toHaveLength(1);
+		expect(made.plugin.settings.heldRevision).toBe(revision);
+		// A later report for any other reason keeps the answered id.
+		made.companion.send({ v: 1, type: "settings", ...block(3, { model: "c" }) });
+		await until(() => reports(made.companion).length > before + 1);
+		expect(reports(made.companion).at(-1)?.catalogRefresh).toEqual({
+			answered: 4,
+			changed: false,
+		});
+	});
+
+	it("reports a CHANGED catalog with the answered id, once", async () => {
+		const made = await booted();
+		const before = reports(made.companion).length;
+		const changed = [{ id: "model-c", efforts: ["medium"] }];
+		await agent?.behave("session/new", { result: { sessionId: "probe-2", models: changed } });
+		made.companion.send({ v: 1, type: "refresh", refreshId: 1 });
+		await until(() => reports(made.companion).length > before);
+		await made.plugin.settled();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const after = reports(made.companion).slice(before);
+		expect(after).toHaveLength(1);
+		expect(after[0]?.models).toEqual(changed);
+		expect(after[0]?.catalogRefresh).toEqual({ answered: 1, changed: true });
+	});
+
+	it("answers a refresh whose probe fails, keeping the last catalog", async () => {
+		const made = await booted();
+		const before = reports(made.companion).length;
+		await agent?.behave("session/new", { error: { code: -32603, message: "auth required" } });
+		made.companion.send({ v: 1, type: "refresh", refreshId: 2 });
+		await until(() => reports(made.companion).length > before);
+		const last = reports(made.companion).at(-1);
+		// The catalog it had stands: unchanged.
+		expect(last?.catalogRefresh).toEqual({ answered: 2, changed: false });
+		expect(last?.models).toEqual(CATALOG);
+		expect(made.plugin.client.counts.get("catalogProbesFailed")).toBe(1);
+	});
+
+	it("ignores a stale id, and folds refreshes during one probe into one answer with the highest id", async () => {
+		const made = await booted();
+		const before = reports(made.companion).length;
+		made.companion.send({ v: 1, type: "refresh", refreshId: 5 });
+		made.companion.send({ v: 1, type: "refresh", refreshId: 6 });
+		made.companion.send({ v: 1, type: "refresh", refreshId: 9 });
+		await until(() => reports(made.companion).length > before);
+		await made.plugin.settled();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(refreshes(made.companion).slice(before)).toEqual([{ answered: 9, changed: false }]);
+		expect(agent?.calls("session/new")).toHaveLength(2);
+		// Stale: not above the answered id.
+		made.companion.send({ v: 1, type: "refresh", refreshId: 9 });
+		made.companion.send({ v: 1, type: "refresh", refreshId: 3 });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		await made.plugin.settled();
+		expect(reports(made.companion)).toHaveLength(before + 1);
+		expect(agent?.calls("session/new")).toHaveLength(2);
+	});
+
+	it("🔴 never carries catalogRefresh, and ignores a refresh, without the feature", async () => {
+		const made = await booted([...SETTINGS_FEATURES, "instanceModels"]);
+		const before = reports(made.companion).length;
+		made.companion.send({ v: 1, type: "refresh", refreshId: 1 });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		await made.plugin.settled();
+		expect(reports(made.companion)).toHaveLength(before);
+		expect(reports(made.companion).every((report) => report.catalogRefresh === undefined)).toBe(
+			true,
+		);
+		expect(agent?.calls("session/new")).toHaveLength(1);
+		expect(made.plugin.wire.stats.ignoredFrames).toBe(1);
+		expect(made.companion.framesOf("ready")).toHaveLength(1);
+	});
+
+	it("never carries catalogRefresh for a package that reads no catalog", async () => {
+		const made = await assembled({ features: REFRESH_FEATURES });
+		await until(() => reports(made.companion).length > 0);
+		made.companion.send({ v: 1, type: "refresh", refreshId: 1 });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(reports(made.companion).every((report) => report.catalogRefresh === undefined)).toBe(
+			true,
+		);
+		expect(agent?.calls("session/new")).toEqual([]);
+	});
+});

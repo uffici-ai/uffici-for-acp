@@ -102,6 +102,11 @@ export const OP_FEATURES: Readonly<Record<string, string>> = {
 export const INSTANCE_REPORT_FEATURE = "instanceReport";
 /** The companion's feature that lets an `instance.report` carry `models` (#3605). */
 export const INSTANCE_MODELS_FEATURE = "instanceModels";
+/**
+ * The companion's feature that relays a `refresh` frame and lets an `instance.report`
+ * carry `catalogRefresh` (#3606) — announced only beside {@link INSTANCE_MODELS_FEATURE}.
+ */
+export const CATALOG_REFRESH_FEATURE = "catalogRefresh";
 
 /** The feature each optional post field needs. */
 export const POST_FIELD_FEATURES = {
@@ -307,6 +312,7 @@ export class WireClient {
 	private readonly ackForcedHandlers: Handler<string>[] = [];
 	private readonly greetedHandlers: Handler<Frame>[] = [];
 	private readonly settingsHandlers: Handler<Frame>[] = [];
+	private readonly refreshHandlers: Handler<Frame>[] = [];
 	private wireLostHook: (() => void | Promise<void>) | undefined;
 	private readonly onSigterm = () => void this.close();
 
@@ -371,6 +377,19 @@ export class WireClient {
 	/** A `settings` frame (#3433): never answered. */
 	onSettings(handler: Handler<Frame>): void {
 		this.settingsHandlers.push(handler);
+	}
+	/**
+	 * A `refresh` frame (#3606): never answered on the wire. Handed on only while the
+	 * companion announces {@link CATALOG_REFRESH_FEATURE} beside the catalog's own feature.
+	 */
+	onRefresh(handler: Handler<Frame>): void {
+		this.refreshHandlers.push(handler);
+	}
+	/** Whether the companion relays `refresh` frames and takes `catalogRefresh` (#3606). */
+	get catalogRefreshes(): boolean {
+		return (
+			this.featureSet.has(CATALOG_REFRESH_FEATURE) && this.featureSet.has(INSTANCE_MODELS_FEATURE)
+		);
 	}
 	onAckForced(handler: Handler<string>): void {
 		this.ackForcedHandlers.push(handler);
@@ -627,6 +646,14 @@ export class WireClient {
 			case "settings":
 				this.emit(this.settingsHandlers, frame);
 				return;
+			case "refresh":
+				if (this.catalogRefreshes) {
+					this.emit(this.refreshHandlers, frame);
+					return;
+				}
+				this.stats.ignoredFrames += 1;
+				this.log.debug("wire.frame_ignored", { type: "refresh" });
+				return;
 			default:
 				this.stats.ignoredFrames += 1;
 				this.log.debug("wire.frame_ignored", { type: String(frame.type) });
@@ -740,6 +767,7 @@ export class WireClient {
 		const { payload, dropped } = boundInstanceReport(
 			wanted,
 			this.featureSet.has(INSTANCE_MODELS_FEATURE),
+			this.catalogRefreshes,
 		);
 		const key = JSON.stringify(payload);
 		if (key === this.sentInstanceKey) return;

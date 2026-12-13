@@ -55,3 +55,50 @@ describe("boundInstanceReport's models", () => {
 		).toEqual({ signInState: "unknown" });
 	});
 });
+
+describe("boundInstanceReport's catalogRefresh (#3606)", () => {
+	it("carries it only beside both instanceModels and catalogRefresh", () => {
+		const report = { signInState: "unknown" as const, catalogRefresh: { answered: 3 } };
+		expect(boundInstanceReport(report).payload.catalogRefresh).toBeUndefined();
+		expect(boundInstanceReport(report, true).payload.catalogRefresh).toBeUndefined();
+		expect(boundInstanceReport(report, false, true).payload.catalogRefresh).toBeUndefined();
+		const { payload, dropped } = boundInstanceReport(report, true, true);
+		expect(payload).toEqual({ signInState: "unknown", catalogRefresh: { answered: 3 } });
+		// The machine's own verdict rides beside the id; anything but a boolean does not.
+		expect(
+			boundInstanceReport(
+				{ signInState: "unknown", catalogRefresh: { answered: 3, changed: true } },
+				true,
+				true,
+			).payload.catalogRefresh,
+		).toEqual({ answered: 3, changed: true });
+		expect(
+			boundInstanceReport(
+				{
+					signInState: "unknown",
+					catalogRefresh: { answered: 3, changed: "yes" as unknown as boolean },
+				},
+				true,
+				true,
+			).payload.catalogRefresh,
+		).toEqual({ answered: 3 });
+		expect(dropped).toEqual([]);
+		expect(validOpPayload("instance.report", "request", payload)).toBe(true);
+		const before = boundInstanceReport({ signInState: "unknown", catalogRefresh: {} }, true, true);
+		expect(before.payload.catalogRefresh).toEqual({});
+		expect(validOpPayload("instance.report", "request", before.payload)).toBe(true);
+	});
+
+	it("drops an answered id outside the bounds, naming it", () => {
+		for (const answered of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+			const { payload, dropped } = boundInstanceReport(
+				{ signInState: "unknown", catalogRefresh: { answered } },
+				true,
+				true,
+			);
+			expect(payload.catalogRefresh).toEqual({});
+			expect(dropped).toEqual(["catalogRefresh.answered"]);
+			expect(validOpPayload("instance.report", "request", payload)).toBe(true);
+		}
+	});
+});

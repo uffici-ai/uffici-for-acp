@@ -21,6 +21,7 @@ import { writeSync } from "node:fs";
 import { AcpClient } from "./acp/client.ts";
 import { TurnRunner } from "./acp/turns.ts";
 import { PermissionGate } from "./approvals/gate.ts";
+import { CatalogRefresh } from "./catalog-refresh.ts";
 import { instanceFrom } from "./entry.ts";
 import { registerFileTools } from "./files/tools.ts";
 import type {
@@ -169,6 +170,9 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 	});
 	// Before the turn runner's handler: the brief's features are known before its prompt.
 	wire.onBrief((frame) => gate.noteBrief(frame));
+	// #3606: whether a refresh's probe is running — read by the client's catalog callback, so it
+	// exists before the client does; the refresh below takes it over once it is built.
+	let refreshProbing = (): boolean => false;
 	const client = new AcpClient({
 		pkg,
 		instance,
@@ -184,10 +188,11 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 		// The one implementer of the start's settings (#3258 requirement 33, #3431).
 		settings,
 		permissionPolicy: gate,
-		// #3605: the adapter's catalog, reported whenever it differs (the wire compares).
+		// #3605: the adapter's catalog, reported whenever it differs (the wire compares). A
+		// refresh's probe reports through the refresh's own answer, once (#3606).
 		onCatalog: (models) => {
 			catalog = models;
-			report();
+			if (!refreshProbing()) report();
 		},
 	});
 	const currentInstance = (): Instance => ({ ...instance, machine: facts });
@@ -224,10 +229,22 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 			}
 			if (sequence < reportHandedOn) return;
 			reportHandedOn = sequence;
+			const answered = refresh.answered;
+			const changed = refresh.changed;
 			await wire.reportInstance({
 				signInState,
 				settingsInForce,
 				...(catalog === undefined ? {} : { models: catalog }),
+				// #3606: present whenever the package reads a catalog; the wire sends it only to a
+				// companion that relays refreshes.
+				...(pkg.modelCatalog === undefined
+					? {}
+					: {
+							catalogRefresh:
+								answered === undefined
+									? {}
+									: { answered, ...(changed === undefined ? {} : { changed }) },
+						}),
 			});
 		})();
 	};
@@ -259,6 +276,22 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 
 	let booted = false;
 	let bootDone: Promise<void> = Promise.resolve();
+	// #3606: a person asked for the catalog again. The boot's own probe, after the boot, and
+	// ALWAYS one report carrying the refresh's id back — the catalog changed or not, read or
+	// not. Never a restart, a conversation's session or a settings revision.
+	const refresh = new CatalogRefresh({
+		probe: async () => {
+			await bootDone;
+			await client.probeCatalog();
+		},
+		answer: () => report(),
+		count: () => client.counts.add("catalogRefreshes"),
+		catalogKey: () => JSON.stringify(catalog ?? null),
+	});
+	refreshProbing = () => refresh.probing;
+	wire.onRefresh((frame) => {
+		if (pkg.modelCatalog !== undefined) refresh.receive(frame.refreshId as number);
+	});
 	wire.onBrief(() => report());
 	wire.onGreeted((hello) => {
 		facts = machineFactsOf(hello);
@@ -320,6 +353,7 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 		settings,
 		settled: async () => {
 			await bootDone;
+			await refresh.idle;
 			let idle: Promise<void> | undefined;
 			while (idle !== applier.idle) {
 				idle = applier.idle;

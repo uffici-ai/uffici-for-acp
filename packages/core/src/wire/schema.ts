@@ -89,6 +89,7 @@ import helloFrame from "./v1/schema/hello.schema.json" with { type: "json" };
 import openerFrame from "./v1/schema/opener.schema.json" with { type: "json" };
 import postFrame from "./v1/schema/post.schema.json" with { type: "json" };
 import readyFrame from "./v1/schema/ready.schema.json" with { type: "json" };
+import refreshFrame from "./v1/schema/refresh.schema.json" with { type: "json" };
 import releaseFrame from "./v1/schema/release.schema.json" with { type: "json" };
 import resultFrame from "./v1/schema/result.schema.json" with { type: "json" };
 import settingsFrame from "./v1/schema/settings.schema.json" with { type: "json" };
@@ -105,6 +106,7 @@ const FRAME_DOCUMENTS = [
 	openerFrame,
 	postFrame,
 	readyFrame,
+	refreshFrame,
 	releaseFrame,
 	resultFrame,
 	settingsFrame,

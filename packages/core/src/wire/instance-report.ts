@@ -56,6 +56,11 @@ export interface InstanceReport {
 	readonly settingsInForce?: SettingsInForce;
 	/** The adapter's model catalog (#3605), when the package read one. */
 	readonly models?: readonly CatalogModel[];
+	/**
+	 * Present when the plugin answers `refresh` frames (#3606): `answered` is the last
+	 * refresh id answered, kept on every later report; absent before the first.
+	 */
+	readonly catalogRefresh?: { readonly answered?: number; readonly changed?: boolean };
 }
 
 /** The catalog held to the op's bounds: a model or an effort outside them is dropped and named. */
@@ -128,12 +133,14 @@ function boundKeys(
 
 /**
  * A report held to the op's schema; a part outside it is dropped and named. `models` is
- * sent only when `withModels` — the companion announced `instanceModels` (#3605); an older
- * companion refuses the field.
+ * sent only when `withModels` — the companion announced `instanceModels` (#3605) — and
+ * `catalogRefresh` only when `withRefresh` — it announced `catalogRefresh` too (#3606); an
+ * older companion refuses either field.
  */
 export function boundInstanceReport(
 	report: InstanceReport,
 	withModels = false,
+	withRefresh = false,
 ): {
 	readonly payload: Record<string, unknown>;
 	readonly dropped: readonly string[];
@@ -157,6 +164,17 @@ export function boundInstanceReport(
 	if (withModels && report.models !== undefined) {
 		const models = boundModels(report.models, dropped);
 		if (models.length > 0) payload.models = models;
+	}
+	if (withModels && withRefresh && report.catalogRefresh !== undefined) {
+		const { answered, changed } = report.catalogRefresh;
+		if (answered === undefined) {
+			payload.catalogRefresh = {};
+		} else if (Number.isSafeInteger(answered) && answered >= 1) {
+			payload.catalogRefresh = typeof changed === "boolean" ? { answered, changed } : { answered };
+		} else {
+			payload.catalogRefresh = {};
+			dropped.add("catalogRefresh.answered");
+		}
 	}
 	return { payload, dropped: [...dropped].sort() };
 }
