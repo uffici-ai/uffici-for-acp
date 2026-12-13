@@ -80,6 +80,7 @@ function defaultResult(method: string): unknown {
 		case "initialize":
 			return {
 				protocolVersion: 1,
+				agentInfo: { name: "scripted-agent", version: "1.0.0" },
 				agentCapabilities: {
 					loadSession: true,
 					sessionCapabilities: { resume: {}, close: {}, systemPrompt: {} },

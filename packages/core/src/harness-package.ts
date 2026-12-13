@@ -344,6 +344,13 @@ export interface HarnessPackage {
 	/** The harness's and its adapter's versions. */
 	versions(instance: Instance): Promise<HarnessVersions>;
 	/**
+	 * The running adapter's own name and version, from its `initialize` answer's
+	 * `agentInfo` (empty when it sent none), at every start. Throwing `InstanceNotReady`
+	 * refuses the start: the adapter is stopped and the instance reported not ready.
+	 * Absent: any adapter is taken.
+	 */
+	adapterStarted?: (agent: { readonly name?: string; readonly version?: string }) => void;
+	/**
 	 * The package's own check of its home and machine, at every start and every
 	 * not-ready re-check: the closed kinds it found. Throws `InstanceNotReady` only for
 	 * what the next `start` cannot repair; it repairs nothing itself.
@@ -420,8 +427,13 @@ export interface HarnessPackage {
 	 * each conversation's next session fresh, from Uffici's transcript.
 	 */
 	removeSession(sessionId: string, instance: Instance): Promise<"store" | undefined | void>;
-	/** Called last by the core's turn end, after the cancel and the pending answers. */
-	stopTurn(session: HarnessSession): Promise<void>;
+	/**
+	 * Called last by the core's turn end, after the cancel and the pending answers.
+	 * Answering `"close"` asks the core to close the session once the turn's prompt has
+	 * ended — for a harness that lets a command outlive the cancel; the next brief opens
+	 * it again (#3388).
+	 */
+	stopTurn(session: HarnessSession): Promise<"close" | undefined | void>;
 	/**
 	 * One of the seven permission kinds, the action's text, and the allow-once option.
 	 * `context` names the session's working folder, when the core knows it.
@@ -437,6 +449,17 @@ export interface HarnessPackage {
 	): UnexpectedRequestAnswer;
 	/** A failure kind, or `null` only when the text is the model's own answer: fails closed. */
 	classifyFailure(turn: TurnOutcome): FailureKind | null;
+	/**
+	 * Whether a `session_info_update` says the harness retries the stream and resends the
+	 * message in progress under its `messageId`: the resent chunks then replace the earlier
+	 * ones, so each is posted once (#3388). Absent: no update does.
+	 *
+	 * Precondition: the harness names every message (`messageId` on each chunk). A resent
+	 * chunk with no `messageId` cannot be matched to the message it replaces, so it is
+	 * appended and the text is posted twice; a package returns `true` only for a harness
+	 * that names its messages.
+	 */
+	restartsMessage?: (update: AcpValue) => boolean;
 	/** The ONE classifier of a harness's own tool call; `null` for anything else. */
 	activityKind(
 		update: ToolCallUpdate,
@@ -465,6 +488,7 @@ export const PACKAGE_MEMBERS = [
 	"layoutHome",
 	"disableOwnMemory",
 	"versions",
+	"adapterStarted",
 	"detectDrift",
 	"doctorChecks",
 	"sandboxCheck",
@@ -490,6 +514,7 @@ export const PACKAGE_MEMBERS = [
 	"classifyPermissionRequest",
 	"answerUnexpectedRequest",
 	"classifyFailure",
+	"restartsMessage",
 	"activityKind",
 	"limitsHint",
 	"reservedPromptPrefixes",

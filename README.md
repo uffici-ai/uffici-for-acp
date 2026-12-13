@@ -34,7 +34,8 @@ it in with. Uffici never reads, holds or passes that sign-in.
 
 ## What works today
 
-- The agent answers a conversation through the instance, with the default model.
+- The agent answers a conversation through the instance, with the model its settings
+  name.
 - A failed turn tells the person what went wrong in a plain sentence; the model's
   partial text is never posted as the agent's answer.
 - The agent's Uffici tools — the platform's built-in tools the organization allows
@@ -59,18 +60,23 @@ it in with. Uffici never reads, holds or passes that sign-in.
   `uffici doctor` reports the sessions held, the folders with no session whose
   conversations Uffici has not recognized for 30 days (as of the last pass), the
   sessions held for such conversations, and the last pass.
+- Settings: a person who manages agents sets the agent's model, its reasoning effort,
+  its web search, its network and extra folders its commands may read or change, on the
+  agent's page in your Uffici portal. The instance applies a change when it restarts
+  between answers, and the page shows, per setting, whether it is in force on each
+  machine. `uffici doctor` lists every setting not at its default, and
+  `uffici doctor --reset-settings` clears the settings the machine kept.
+- Moving the agent to another organization removes the instance's sessions and the
+  working folders the companion created, and signs the instance out, the next time the
+  machine connects. `uffici uninstall` removes them too, with everything else the
+  companion created.
 
 Not yet:
 
-- **Settings from the portal.** There is no screen to change an agent's harness
-  settings yet, and the instance runs the defaults.
 - **Approvals.** This release offers only the agent's default, `never`: nothing asks
   a person before a command runs, and a command that needs more than its confinement is
   refused. The plugin's side of asking is built and waits to be offered; what it will
   and will not do is in [Approvals](#approvals).
-- **Removing local sessions when the agent moves or the companion goes.** Moving the
-  agent to another organization, or removing the companion, leaves its sessions and
-  working folders on the machine until a person deletes them.
 - **Signing in through `uffici sign-in`.** Setup does not ask you to sign in yet, and
   `uffici sign-in` does not do it: sign the instance in with Codex's own command, as
   [Sign the instance in](#sign-the-instance-in) shows.

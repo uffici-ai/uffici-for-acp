@@ -9,14 +9,16 @@ import {
 	cpSync,
 	existsSync,
 	mkdirSync,
+	mkdtempSync,
 	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { HarnessSession } from "@uffici-for-acp/core";
+import { type HarnessSession, InstanceNotReady } from "@uffici-for-acp/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { FIXED_MODE } from "../src/config.ts";
@@ -591,6 +593,63 @@ describe("the package's members", () => {
 			cwd: folder,
 		});
 		expect(readFileSync(join(made.instance.home, "NOTICE.txt"), "utf8")).toBe("the notice\n");
+	});
+
+	it("keeps a folder's top-level AGENTS.md: the agent may have written it (#3261 requirement 19, amended)", async () => {
+		const made = await rig();
+		const pkg = createCodexPackage(rigOptions(made));
+		const folder = join(made.root, "conversation");
+		mkdirSync(join(folder, ".git"), { recursive: true });
+		for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
+			writeFileSync(join(folder, name), "the project's instructions\n");
+		}
+		expect(await pkg.prepareFolder(folder)).toEqual({ removed: 1 });
+		for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
+			expect(readFileSync(join(folder, name), "utf8")).toBe("the project's instructions\n");
+		}
+	});
+
+	it("runs the same confinement check with the development seam set (#3261 requirement 7)", async () => {
+		const records: string[] = [];
+		for (const seam of [undefined, "http://127.0.0.1:9/v1"]) {
+			const out = join(mkdtempSync(join(tmpdir(), "seam-")), "record");
+			const made = await rig({
+				program: `#!/bin/sh\nprintf '%s|%s|%s' "$ACP_DEV_MODEL_BASE_URL" "$1" "$2" > '${out}'\nexit 1\n`,
+			});
+			const env: Record<string, string> = { PATH: "/usr/bin:/bin" };
+			if (seam !== undefined) env.ACP_DEV_MODEL_BASE_URL = seam;
+			const pkg = createCodexPackage(rigOptions(made, { env }));
+			await pkg.layoutHome(made.instance);
+			expect(await pkg.sandboxCheck(made.instance)).toBe("cannot_start");
+			records.push(readFileSync(out, "utf8"));
+			rmSync(dirname(out), { recursive: true, force: true });
+		}
+		expect(records[0]).toBe("|sandbox|--");
+		expect(records[1]).toBe(records[0]);
+	});
+
+	it("takes only the locked adapter, and reports the one that answered (#3261 requirement 18)", async () => {
+		const made = await rig();
+		const pkg = createCodexPackage(rigOptions(made));
+		pkg.adapterStarted({ name: "@agentclientprotocol/codex-acp", version: "2.13.0" });
+		expect((await pkg.versions(made.instance)).adapter).toBe("2.13.0");
+		for (const version of ["2.13.1", undefined]) {
+			let thrown: unknown;
+			try {
+				pkg.adapterStarted(version === undefined ? {} : { version });
+			} catch (error) {
+				thrown = error;
+			}
+			expect(thrown).toBeInstanceOf(InstanceNotReady);
+			expect(thrown).toMatchObject({ reason: "drift", detail: "adapter_version" });
+		}
+		expect(() => pkg.adapterStarted({ version: "2.13.1" })).toThrow(InstanceNotReady);
+		expect((await pkg.versions(made.instance)).adapter).toBe("2.13.1");
+		// An unreadable install manifest is a closed reason too, never an unnamed failure.
+		writeFileSync(join(made.pluginDir, "package.json"), "not json");
+		expect(() => pkg.adapterStarted({ version: "2.13.0" })).toThrow(
+			expect.objectContaining({ reason: "drift", detail: "program_changed" }),
+		);
 	});
 
 	it("reports the locked program as running when the installed one cannot be read", async () => {

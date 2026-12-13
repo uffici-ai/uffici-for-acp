@@ -7,7 +7,8 @@
  */
 
 import { EventEmitter } from "node:events";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -20,9 +21,15 @@ import { CompanionStandIn, golden } from "../../core/test/support/companion-stan
 import { STUB_ADAPTER_PATH } from "../dev/contract.ts";
 import { configFromEnv, ERROR_CANARY, PLAIN_ANSWER } from "../dev/model-mock/core.ts";
 import { type RunningMock, startMock, TOOL_SHAPES_PATH } from "../dev/model-mock/server.ts";
+import { FIXED_MODE } from "../src/config.ts";
+import { ADAPTER_ENV_NAMES } from "../src/env.ts";
+import { homePaths } from "../src/home.ts";
 import { createCodexPackage } from "../src/index.ts";
 import { adapterEntry } from "../src/program.ts";
 import { CONFINING_PROGRAM, makeRig, type Rig, rigOptions } from "./support/plugin-dir.ts";
+
+/** Names the operating system or Node sets in every process, whatever its parent passed. */
+const NODE_OWN_NAMES: readonly string[] = ["__CF_USER_TEXT_ENCODING", "PWD", "SHLVL", "_"];
 
 let rig: Rig | undefined;
 let mock: RunningMock | undefined;
@@ -49,12 +56,23 @@ afterEach(async () => {
 	modelRequests = [];
 });
 
-async function firstConversation(): Promise<CompanionStandIn> {
+async function firstConversation(
+	options: {
+		/** Added to the plugin's own environment. */
+		readonly pluginEnv?: Readonly<Record<string, string>>;
+		/** Where the adapter's entry writes the environment it was started with. */
+		readonly envRecord?: string;
+	} = {},
+): Promise<CompanionStandIn> {
 	// A development plugin directory: the only place the mock's seam is honoured.
 	rig = await makeRig({ version: "0.0.0", program: CONFINING_PROGRAM });
+	const record =
+		options.envRecord === undefined
+			? ""
+			: `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(options.envRecord)}, JSON.stringify(process.env));\n`;
 	writeFileSync(
 		adapterEntry(rig.pluginDir),
-		`import ${JSON.stringify(pathToFileURL(STUB_ADAPTER_PATH).href)};\n`,
+		`${record}import ${JSON.stringify(pathToFileURL(STUB_ADAPTER_PATH).href)};\n`,
 	);
 	const workspace = join(rig.root, "workspace");
 	workspaceDir = workspace;
@@ -106,6 +124,7 @@ async function firstConversation(): Promise<CompanionStandIn> {
 			UFFICI_PLUGIN_DATA: rig.instance.dataDir,
 			PATH: process.env.PATH ?? "/usr/bin:/bin",
 			LANG: "C.UTF-8",
+			...options.pluginEnv,
 		},
 		stderr: () => {},
 		signals: new EventEmitter() as unknown as Pick<NodeJS.Process, "on" | "off">,
@@ -148,6 +167,48 @@ async function closed(companion: CompanionStandIn, requestId: string) {
 		done: companion.framesOf("done").find((f) => f.requestId === requestId),
 	};
 }
+
+/** What a hostile or careless machine may carry into the plugin's environment. */
+const HOSTILE_ENV: Readonly<Record<string, string>> = {
+	OPENAI_API_KEY: "sk-hostile",
+	OPENAI_BASE_URL: "http://127.0.0.1:1/v1",
+	CODEX_HOME: "/tmp/someone-elses-codex",
+	CODEX_API_KEY: "hostile",
+	ANTHROPIC_API_KEY: "hostile",
+	NODE_OPTIONS: "--require /tmp/hostile.js",
+	LD_PRELOAD: "/tmp/hostile.so",
+	DYLD_INSERT_LIBRARIES: "/tmp/hostile.dylib",
+	npm_config_registry: "http://127.0.0.1:1/",
+	HTTPS_PROXY: "http://127.0.0.1:1",
+	INITIAL_AGENT_MODE: "full-access",
+	DISABLE_MCP_CONFIG_FILTERING: "false",
+	ACP_DEV_MODEL_BASE_URL: "http://127.0.0.1:1",
+	SHELL: "/tmp/hostile-shell",
+};
+
+describe("the agent's environment under a hostile plugin environment (#3261 requirement 12)", () => {
+	it("starts the agent with only the declared names, the instance's homes and the package's own values", async () => {
+		const out = join(tmpdir(), `uffici-adapter-env-${process.pid}-${Date.now()}.json`);
+		try {
+			const companion = await firstConversation({ pluginEnv: HOSTILE_ENV, envRecord: out });
+			brief(companion, "r1", "Can you check the Lisbon invoice?");
+			const { done } = await closed(companion, "r1");
+			expect(done).toMatchObject({ outcome: "answered" });
+			const seen = JSON.parse(readFileSync(out, "utf8")) as Record<string, string>;
+			const names = Object.keys(seen).filter((name) => !NODE_OWN_NAMES.includes(name));
+			expect(names.length).toBeGreaterThan(3);
+			for (const name of names) expect(ADAPTER_ENV_NAMES as readonly string[]).toContain(name);
+			const homes = homePaths((rig as Rig).instance);
+			expect(seen.CODEX_HOME).toBe(homes.codexHome);
+			expect(seen.HOME).toBe(homes.osHome);
+			expect(seen.INITIAL_AGENT_MODE).toBe(FIXED_MODE);
+			expect(seen.DISABLE_MCP_CONFIG_FILTERING).toBe("true");
+			for (const value of Object.values(seen)) expect(value).not.toContain("hostile");
+		} finally {
+			rmSync(out, { force: true });
+		}
+	}, 60_000);
+});
 
 describe("the first conversation, on the model mock", () => {
 	it("posts the model's answer once and closes the request answered", async () => {

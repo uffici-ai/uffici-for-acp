@@ -274,6 +274,30 @@ describe("readiness", () => {
 		expect(current.agent.calls("session/new")).toHaveLength(0);
 	});
 
+	it("refuses the next session open once confinement is lost after the start (#3261 requirement 7)", async () => {
+		let verdict: "ok" | "cannot_start" = "ok";
+		let checks = 0;
+		const current = await startWith({
+			sandboxCheck: async () => {
+				checks += 1;
+				return verdict;
+			},
+		});
+		await current.brief("r1", { conversationId: "c1" });
+		await current.closed("r1");
+		expect(current.agent.calls("session/new")).toHaveLength(1);
+		const before = checks;
+		verdict = "cannot_start";
+		await current.brief("r2", { conversationId: "c2" });
+		await current.closed("r2");
+		expect(checks).toBeGreaterThan(before);
+		expect(current.closedLine("r2")).toMatchObject({ row: "confinement_unavailable" });
+		expect(current.agent.calls("session/new")).toHaveLength(1);
+		await until(() =>
+			current.statusReports().some((report) => report.reason === "confinement_unavailable"),
+		);
+	});
+
 	it("reports nothing for a start that fails with no reason, and tries again every 60 seconds", async () => {
 		let fail = true;
 		const current = await startWith({
@@ -287,6 +311,31 @@ describe("readiness", () => {
 		fail = false;
 		current.wire.clock.advance(60_000);
 		await until(() => current.readies() === 1);
+	});
+
+	it("hands the package the adapter's agentInfo at every start (#3261 requirement 18)", async () => {
+		const seen: unknown[] = [];
+		const current = await startWith({ adapterStarted: (agent) => void seen.push(agent) });
+		await current.brief("r1");
+		await current.closed("r1");
+		expect(seen[0]).toEqual({ name: "scripted-agent", version: "1.0.0" });
+	});
+
+	it("opens no session for an adapter the package refuses, and reports its drift kind", async () => {
+		const current = await startWith({
+			adapterStarted: () => {
+				throw new InstanceNotReady("drift", "changed", "adapter_version");
+			},
+		});
+		await current.brief("r1");
+		await current.closed("r1");
+		await until(() =>
+			current
+				.statusReports()
+				.some((report) => report.reason === "drift" && report.detail === "adapter_version"),
+		);
+		expect(current.agent.calls("session/new")).toHaveLength(0);
+		expect(current.readies()).toBe(0);
 	});
 
 	it("reports every NotReadyReason on some path", async () => {
@@ -338,5 +387,39 @@ describe("readiness", () => {
 		await current.brief("r2");
 		await current.closed("r2");
 		expect(current.agent.calls("session/new")).toHaveLength(1);
+	});
+});
+
+describe("a stop that asks for the session's close (#3388)", () => {
+	it("closes the cancelled session once its prompt ends, and the next brief opens it again", async () => {
+		rig = await AcpRig.start({ pkg: { stopTurn: async () => "close" as const } });
+		const current = rig;
+		await current.agent.behave("session/prompt", { steps: [{ waitCancel: {} }] }, true);
+		await current.brief("r1", { conversationId: "c1" });
+		await until(() => current.agent.calls("session/prompt").length === 1);
+		const sid = current.agent.promptSession(0);
+		current.wire.standIn.send({ v: 1, type: "cancel", requestId: "r1", reason: "stopped" });
+		await until(() => current.agent.calls("session/close").length === 1);
+		expect(current.agent.calls("session/close")[0]?.params).toEqual({ sessionId: sid });
+		// The close came after the cancel, never before it.
+		const methods = current.agent.received.map((record) => String(record.message.method));
+		expect(methods.lastIndexOf("session/cancel")).toBeLessThan(methods.indexOf("session/close"));
+		await until(() => current.closedLine("r1") !== undefined);
+		await current.agent.behave("session/prompt", { steps: [chunk("back")] });
+		await current.brief("r2", { conversationId: "c1" });
+		expect(await current.closed("r2")).toMatchObject({ outcome: "answered" });
+		expect(current.agent.calls("session/resume").at(-1)?.params).toMatchObject({ sessionId: sid });
+		expect(current.ack("r2")[0]).toMatchObject({ session: "resumed" });
+	});
+
+	it("closes nothing for a package whose stop asks for nothing", async () => {
+		rig = await AcpRig.start();
+		const current = rig;
+		await current.agent.behave("session/prompt", { steps: [{ waitCancel: {} }] }, true);
+		await current.brief("r1", { conversationId: "c1" });
+		await until(() => current.agent.calls("session/prompt").length === 1);
+		current.wire.standIn.send({ v: 1, type: "cancel", requestId: "r1", reason: "stopped" });
+		await until(() => current.closedLine("r1") !== undefined);
+		expect(current.agent.calls("session/close")).toHaveLength(0);
 	});
 });

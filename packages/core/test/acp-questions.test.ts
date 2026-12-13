@@ -137,6 +137,51 @@ describe("the question card", () => {
 		expect(rig.posts("r1")[0]?.text).toBe("First.\n\nSecond. More.");
 	});
 
+	it("posts each chunk of a message the harness resent after a retried stream once (#3388)", async () => {
+		const retry = {
+			update: { sessionUpdate: "session_info_update", _meta: { retried: true } },
+		};
+		rig = await start(undefined, {
+			pkg: {
+				restartsMessage: (update) =>
+					(update as { _meta?: { retried?: boolean } })._meta?.retried === true,
+			},
+		});
+		await rig.agent.behave("session/prompt", {
+			steps: [
+				chunk("First.", "m1"),
+				chunk("The amounts ", "m2"),
+				chunk("add", "m2"),
+				retry,
+				chunk("The amounts ", "m2"),
+				chunk("add up.", "m2"),
+				chunk(" Done.", "m2"),
+				chunk("Last.", "m3"),
+			],
+		});
+		await rig.brief("r1");
+		expect(await rig.closed("r1")).toMatchObject({ outcome: "answered" });
+		expect(rig.posts("r1")[0]?.text).toBe("First.\n\nThe amounts add up. Done.\n\nLast.");
+	});
+
+	it("keeps a message's chunks after a retry that resends another message, and with no member to ask", async () => {
+		const retry = {
+			update: { sessionUpdate: "session_info_update", _meta: { retried: true } },
+		};
+		rig = await start(undefined, {
+			pkg: {
+				restartsMessage: (update) =>
+					(update as { _meta?: { retried?: boolean } })._meta?.retried === true,
+			},
+		});
+		await rig.agent.behave("session/prompt", {
+			steps: [chunk("Kept.", "m1"), retry, chunk("New.", "m2"), chunk(" Again.", "m2")],
+		});
+		await rig.brief("r1");
+		await rig.closed("r1");
+		expect(rig.posts("r1")[0]?.text).toBe("Kept.\n\nNew. Again.");
+	});
+
 	it("never declines a question or answers it with content", async () => {
 		rig = await start(QUESTION);
 		await rig.agent.behave("session/prompt", { steps: [form(), { waitCancel: {} }] });

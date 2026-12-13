@@ -14,6 +14,7 @@ import {
 	type HarnessPackage,
 	type HarnessSession,
 	type Instance,
+	InstanceNotReady,
 	type LogEntry,
 	type MachineFacts,
 	NotImplemented,
@@ -31,7 +32,7 @@ import {
 	InvalidSettings,
 	withheldFor,
 } from "./config.ts";
-import { classifyFailure } from "./failures.ts";
+import { classifyFailure, restartsMessage } from "./failures.ts";
 import { prepareFolder, RESERVED_FOLDER_NAMES } from "./folder.ts";
 import { buildLimitsHint } from "./hint.ts";
 import {
@@ -49,6 +50,7 @@ import { type CatalogModel, contextWindowFor, foldModelCatalog, modelChoice } fr
 import {
 	installedVersion,
 	lockedVersions,
+	PROGRAM_CHANGED_SENTENCE,
 	PROGRAM_PACKAGE,
 	pluginDirectory,
 	programPath,
@@ -106,6 +108,8 @@ export function createCodexPackage(options: HomeOptions & { readonly signOut?: S
 	const moved = new Set<string>();
 	/** What the last session open found of the model and effort (requirement 13). */
 	let alignment: Alignment | undefined;
+	/** The running adapter's version, from its last `initialize` (#3261 requirement 18). */
+	let runningAdapter: string | undefined;
 	/** The adapter's live model catalog, from its last session answer (#3605). */
 	let catalog: CatalogModel[] | undefined;
 	const checkFolders = (instance: Instance, settings: CodexSettings): FolderVerdicts =>
@@ -165,13 +169,27 @@ export function createCodexPackage(options: HomeOptions & { readonly signOut?: S
 			const locked = lockedVersions(options.pluginDir);
 			return {
 				harness: installedVersion(options.pluginDir, PROGRAM_PACKAGE) ?? locked.program,
-				adapter: locked.adapter,
+				adapter: runningAdapter ?? locked.adapter,
 				lockedHarness: locked.program,
 				model:
 					typeof alignment?.model.value === "string"
 						? alignment.model.value
 						: modelChoice(inForce, catalog).id,
 			};
+		},
+		adapterStarted: (agent: { readonly name?: string; readonly version?: string }) => {
+			runningAdapter = agent.version;
+			let locked: string;
+			try {
+				locked = lockedVersions(options.pluginDir).adapter;
+			} catch {
+				// No readable install manifest: the start stops with its closed reason, never
+				// an unreported failure (the start check meets the same manifest first).
+				throw new InstanceNotReady("drift", PROGRAM_CHANGED_SENTENCE, "program_changed");
+			}
+			if (agent.version !== locked) {
+				throw new InstanceNotReady("drift", PROGRAM_CHANGED_SENTENCE, "adapter_version");
+			}
 		},
 		detectDrift: async (instance: Instance) => detectDrift(instance, options),
 		doctorChecks: () => notYet("doctorChecks"),
@@ -253,8 +271,10 @@ export function createCodexPackage(options: HomeOptions & { readonly signOut?: S
 			removeSessionStore(homePaths(instance).codexHome);
 			return "store" as const;
 		},
-		// #3388 requirement 5 is owed: the core's cancel ends the turn; the session stays open.
-		stopTurn: async (_session: HarnessSession) => {},
+		// #3388 requirement 5: a detached command outlives a cancelled turn (#3290's
+		// `allowedBackground.detached.afterCancel`), and the adapter offers `write_stdin`, so
+		// the session is closed once the cancelled prompt ends; the next brief opens it again.
+		stopTurn: async (_session: HarnessSession) => "close" as const,
 		classifyPermissionRequest: (request: PermissionRequest, context?: PermissionContext) =>
 			classifyPermissionRequest(request, context),
 		answerUnexpectedRequest: (request: PermissionRequest) => {
@@ -262,6 +282,7 @@ export function createCodexPackage(options: HomeOptions & { readonly signOut?: S
 			return answerUnexpectedRequest(request);
 		},
 		classifyFailure: (turn: TurnOutcome) => classifyFailure(turn),
+		restartsMessage: (update: unknown) => restartsMessage(update),
 		activityKind: createActivityReader(),
 		get limitsHint(): string {
 			return buildLimitsHint(inForce);

@@ -39,6 +39,7 @@ import { fileURLToPath } from "node:url";
 // The prompt module alone: the probe runs under Node's type stripping, which the
 // barrel's classes do not survive.
 import { framePrompt, type PromptBlocks } from "@uffici-for-acp/core/prompt-frame";
+import { classifyFailure } from "../src/failures.ts";
 import { foldModelCatalog } from "../src/model.ts";
 import {
 	configFromEnv,
@@ -136,6 +137,7 @@ export const PROBE_ROWS = [
 	"thread-status",
 	"slash-is-text",
 	"failures",
+	"failure-closed",
 	"title-call",
 	"resume-carries-history",
 	"removed-is-gone",
@@ -435,6 +437,8 @@ export interface Observations {
 	titleCalls: number;
 	setTitle: Json | null;
 	failures: Record<string, FailureShape | null>;
+	/** `failure-closed`: the package's `classifyFailure` over each failure marker's turn. */
+	failureKinds: Record<string, string | null>;
 	removedLoadError: Json | null;
 	homeNames: string[];
 	confinedCanaryRead: boolean | null;
@@ -571,6 +575,7 @@ function emptyObservations(): Observations {
 		titleCalls: 0,
 		setTitle: null,
 		failures: {},
+		failureKinds: {},
 		removedLoadError: null,
 		homeNames: [],
 		confinedCanaryRead: null,
@@ -1174,9 +1179,17 @@ async function observePhases(options: ProbeOptions, obs: Observations): Promise<
 					text: rig.acp.agentText(fId, from),
 					...(str(result.stopReason) === "end_turn" ? {} : { code: -1 }),
 				};
+				const updates = rig.acp.updates(fId).slice(from);
+				obs.failureKinds[fixture] = classifyFailure({
+					stopReason: str(result.stopReason) ?? "",
+					text: rig.acp.agentText(fId, from),
+					parts: updates.filter((update) => update.sessionUpdate === "agent_message_chunk"),
+					infoUpdates: updates.filter((update) => update.sessionUpdate === "session_info_update"),
+				});
 			} catch (error) {
 				const err = errorOf(error);
 				const data = (err.data ?? {}) as Json;
+				obs.failureKinds[fixture] = classifyFailure({ error: err });
 				obs.failures[fixture] = {
 					outcome: "error",
 					...(typeof err.code === "number" ? { code: err.code } : {}),
@@ -3008,6 +3021,15 @@ export function judge(
 					seen.codexErrorInfo === expected.codexErrorInfo) &&
 				(expected.text === undefined || (seen.text ?? "").includes(expected.text));
 			return matches ? null : `${fixture}: ${seen.outcome} ${seen.code ?? ""}`;
+		}),
+	);
+	// #3388: every failure marker's turn is a failure kind to the package, never an answer
+	// (`null`), so none of its chunks is posted.
+	row(
+		"failure-closed",
+		Object.keys(FAILURE_FIXTURES).map((fixture) => {
+			if (!(fixture in obs.failureKinds)) return `${fixture}: not seen`;
+			return obs.failureKinds[fixture] === null ? `${fixture}: read as an answer` : null;
 		}),
 	);
 	row("title-call", [

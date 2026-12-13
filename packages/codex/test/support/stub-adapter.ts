@@ -813,6 +813,11 @@ function reportedWindow(session: Session): number {
 function endTurn(session: Session, kind: "success" | "failure" | "cancelled"): void {
 	update(session.id, { sessionUpdate: "usage_update", used: 0, size: reportedWindow(session) });
 	if (kind === "success" && broken("status-dropped")) return;
+	// `failure-idle`: a failed turn ends on the answered status, so it reads as an answer.
+	if (kind === "failure" && broken("failure-idle")) {
+		threadStatus(session, facts.threadStatus.success);
+		return;
+	}
 	threadStatus(session, facts.threadStatus[kind]);
 }
 

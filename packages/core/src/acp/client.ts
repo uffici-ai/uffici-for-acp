@@ -144,6 +144,10 @@ export interface TurnCapture {
 	readonly chunks: string[];
 	/** The `messageId` the last text chunk carried, when the harness names messages. */
 	messageId?: string;
+	/** Where that message's chunks and parts begin, for a resent stream to replace them. */
+	messageStart?: { readonly chunks: number; readonly parts: number };
+	/** The harness said the stream is retried: the current message's chunks are resent. */
+	resending?: boolean;
 	readonly parts: AcpValue[];
 	/** The root session's `session_info_update`s of the prompt, unread (#3258 requirement 16). */
 	readonly infoUpdates: AcpValue[];
@@ -190,6 +194,8 @@ export class AcpSession implements HarnessSession {
 	tools: { readonly server: ToolServer; readonly served: ServedTools } | undefined;
 	/** The list was read at the open: the first prompt after it reads it again for nothing. */
 	toolsFresh = false;
+	/** The package's `stopTurn` asked for the session's close once its prompt ends (#3388). */
+	closeAfterTurn = false;
 
 	constructor(
 		private readonly client: AcpClient,
@@ -473,7 +479,8 @@ export class AcpClient {
 			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "start" });
 			return { ok: false };
 		}
-		if (!(await this.spawn(command))) return { ok: false };
+		const spawned = await this.spawn(command);
+		if (spawned !== true) return spawned;
 		const sandbox = await runCheck(() => this.pkg.sandboxCheck(instance), "home");
 		if (!sandbox.ok || sandbox.value !== "ok") {
 			await this.killUnready();
@@ -494,19 +501,22 @@ export class AcpClient {
 		return { ...this.options.instance, machine: this.options.machine?.() ?? {} };
 	}
 
-	private async spawn(command: Awaited<ReturnType<HarnessPackage["start"]>>): Promise<boolean> {
+	/** The process and its `initialize`: `true`, or the failed start. */
+	private async spawn(
+		command: Awaited<ReturnType<HarnessPackage["start"]>>,
+	): Promise<true | CheckResult> {
 		let proc: AgentProcess;
 		try {
 			proc = await AgentProcess.spawn(command);
 		} catch {
 			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "spawn" });
-			return false;
+			return { ok: false };
 		}
 		const stdin = proc.child.stdin;
 		const stdout = proc.child.stdout;
 		if (stdin === null || stdout === null) {
 			await proc.stop(this.clock, false);
-			return false;
+			return { ok: false };
 		}
 		const conn = new JsonRpcConnection(stdout, stdin, {
 			request: (method, params) => this.incomingRequest(method, params),
@@ -523,6 +533,7 @@ export class AcpClient {
 				this.log.warn("acp.agent_exited", { event: "acp.agent_exited" });
 			}
 		});
+		let agentInfo: Record<string, unknown> = {};
 		try {
 			const answer = await conn.request("initialize", {
 				protocolVersion: ACP_PROTOCOL_VERSION,
@@ -531,16 +542,35 @@ export class AcpClient {
 			});
 			const capabilities = isObject(answer) ? answer.agentCapabilities : undefined;
 			this.agentCapabilities = isObject(capabilities) ? capabilities : {};
+			agentInfo = isObject(answer) && isObject(answer.agentInfo) ? answer.agentInfo : {};
 		} catch {
 			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "initialize" });
 			await this.killUnready();
-			return false;
+			return { ok: false };
+		}
+		// #3261 requirement 18: the package judges the adapter that actually answered.
+		try {
+			this.pkg.adapterStarted?.({
+				...(typeof agentInfo.name === "string" ? { name: agentInfo.name } : {}),
+				...(typeof agentInfo.version === "string" ? { version: agentInfo.version } : {}),
+			});
+		} catch (thrown) {
+			await this.killUnready();
+			if (thrown instanceof InstanceNotReady) {
+				return {
+					ok: false,
+					reason: thrown.reason,
+					...(thrown.detail === undefined ? {} : { detail: thrown.detail }),
+				};
+			}
+			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "adapter" });
+			return { ok: false };
 		}
 		// Requirement 6: every open passes the instructions; an agent that cannot take them serves none.
 		if (!isObject(this.sessionCapabilities().systemPrompt)) {
 			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "system_prompt" });
 			await this.killUnready();
-			return false;
+			return { ok: false };
 		}
 		return true;
 	}
@@ -1017,6 +1047,23 @@ export class AcpClient {
 		return { session, state: "fresh" };
 	}
 
+	/**
+	 * The package's confinement check before every session new, load and resume (#3261
+	 * requirement 7): a prerequisite lost after the start refuses the open, so the person
+	 * gets the sentence, and no setting or variable skips it.
+	 */
+	private async confinedOrEnd(): Promise<void> {
+		let verdict: Awaited<ReturnType<HarnessPackage["sandboxCheck"]>>;
+		try {
+			verdict = await this.pkg.sandboxCheck(this.instance());
+		} catch (thrown) {
+			throw faultEnd(thrown, "home");
+		}
+		if (verdict !== "ok") {
+			throw new TurnEnd("confinement_unavailable", { reason: "confinement_unavailable" });
+		}
+	}
+
 	/** At most `maxOpenSessions` open: the longest idle is closed; none idle is "too many sessions". */
 	private async ensureCapacity(): Promise<void> {
 		if (this.open.size < this.maxOpenSessions) return;
@@ -1028,8 +1075,9 @@ export class AcpClient {
 	}
 
 	/**
-	 * The ONE place a session is opened: `prepareFolder` first, then the open with the
-	 * instructions, then `confirmMode`, then `alignSession` (requirements 6, 20, 21, 32).
+	 * The ONE place a session is opened: the confinement check, `prepareFolder`, then the
+	 * open with the instructions, then `confirmMode`, then `alignSession` (requirements 6,
+	 * 20, 21, 32).
 	 */
 	private async openGuarded(
 		how: "new" | "resume" | "load",
@@ -1038,6 +1086,7 @@ export class AcpClient {
 		stats: TurnStats,
 		sessionId?: string,
 	): Promise<AcpSession> {
+		await this.confinedOrEnd();
 		await this.prepare(conversation.folder, stats);
 		const conn = this.conn;
 		if (conn === undefined) throw new TurnEnd("agent_exited");
@@ -1368,6 +1417,10 @@ export class AcpClient {
 			return { exited: true };
 		} finally {
 			capture.inPrompt = false;
+			if (session.closeAfterTurn) {
+				session.closeAfterTurn = false;
+				void this.closeSession(session);
+			}
 			this.clock.clearTimeout(capture.killTimer);
 			session.lastUsed = this.clock.now();
 			session.firstPromptDone = true;
@@ -1388,12 +1441,20 @@ export class AcpClient {
 			if (pending.type === "permission") this.answerPermission(pending, null);
 			else pending.resolve({ action: "cancel" });
 		}
+		let stop: Awaited<ReturnType<HarnessPackage["stopTurn"]>>;
 		try {
-			await this.pkg.stopTurn(session);
+			stop = await this.pkg.stopTurn(session);
 		} catch {
 			this.log.warn("acp.stop_turn_failed", { event: "acp.stop_turn_failed" });
 		}
 		const capture = session.capture;
+		// #3388 requirement 5: a package whose harness lets a command outlive the cancel asks
+		// for the session's close. It waits for the prompt's own end; the next brief opens the
+		// session again, as after an idle close.
+		if (stop === "close") {
+			if (capture?.inPrompt === true) session.closeAfterTurn = true;
+			else await this.closeSession(session);
+		}
 		if (capture?.inPrompt === true && capture.killTimer === undefined) {
 			capture.killTimer = this.clock.setTimeout(() => {
 				if (capture.inPrompt) void this.stopUnanswered();
@@ -1463,6 +1524,13 @@ export class AcpClient {
 		}
 		if (kind === "session_info_update") {
 			capture.infoUpdates.push(update);
+			let retried = false;
+			try {
+				retried = this.pkg.restartsMessage?.(update) === true;
+			} catch {
+				retried = false;
+			}
+			if (retried) capture.resending = true;
 			return;
 		}
 		if (kind === "agent_message_chunk") {
@@ -1475,7 +1543,18 @@ export class AcpClient {
 					// A capture's chunks are never cleared, so a message seen before means text before.
 					if (capture.messageId !== undefined) capture.chunks.push(MESSAGE_BREAK);
 					capture.messageId = messageId;
+					capture.messageStart = { chunks: capture.chunks.length, parts: capture.parts.length };
+				} else if (
+					messageId !== undefined &&
+					capture.resending === true &&
+					capture.messageStart !== undefined
+				) {
+					// #3388: a retried stream resends the message under the same `messageId`; the
+					// resent chunks replace the ones received before the cut, so each is posted once.
+					capture.chunks.length = capture.messageStart.chunks;
+					capture.parts.length = capture.messageStart.parts;
 				}
+				capture.resending = false;
 				capture.chunks.push(content.text);
 				capture.parts.push(update);
 				return;

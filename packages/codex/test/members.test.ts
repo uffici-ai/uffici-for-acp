@@ -17,7 +17,7 @@ import {
 	DEFAULT_REASONING_EFFORT,
 	DEFAULT_SETTINGS,
 } from "../src/config.ts";
-import { classifyFailure, lastThreadStatus } from "../src/failures.ts";
+import { classifyFailure, lastThreadStatus, restartsMessage } from "../src/failures.ts";
 import { buildLimitsHint, LIMITS_HINT } from "../src/hint.ts";
 import { codexPackage, RESERVED_PROMPT_PREFIXES, TURN_LIMIT_MS } from "../src/index.ts";
 import { contextWindowFor, MODEL_TABLE, modelChoice } from "../src/model.ts";
@@ -37,6 +37,7 @@ const FACTS = JSON.parse(
 	defaults: { DEFAULT_MODEL_ID: string; DEFAULT_REASONING_EFFORT: string };
 	modelCatalog: Record<string, { efforts: string[]; codexWindow?: { declared: number } }>;
 	threadStatus: { success: string; failure: string };
+	allowedBackground: Record<string, { afterCancel?: boolean }>;
 };
 
 function status(type: string): unknown {
@@ -420,6 +421,45 @@ describe("the package's fixed answers", () => {
 			send: async () => ({}),
 		};
 		await expect(codexPackage.alignSession(session)).resolves.toBe(undefined);
-		await expect(codexPackage.stopTurn(session)).resolves.toBe(undefined);
+		await expect(codexPackage.stopTurn(session)).resolves.toBe("close");
+	});
+});
+
+describe("stopTurn (#3388 requirement 5)", () => {
+	it("asks for the session's close, because a recorded command outlives a cancel", async () => {
+		const outlives = Object.values(FACTS.allowedBackground).some(
+			(row) => typeof row === "object" && row?.afterCancel === true,
+		);
+		const session = {
+			sessionId: "s",
+			modeState: { modes: null, configOptions: null },
+			send: async () => ({}),
+		};
+		// The reason: the probe records a detached command outliving a cancel. Were that
+		// ever recorded false, this answer is the one to revisit (#3388 requirement 5).
+		expect(outlives).toBe(true);
+		await expect(codexPackage.stopTurn(session)).resolves.toBe("close");
+	});
+});
+
+describe("restartsMessage (#3388 requirement 1)", () => {
+	it("is a retry update of a cut stream, from its code alone", () => {
+		const retry = (cut: unknown) => ({
+			sessionUpdate: "session_info_update",
+			_meta: { codex: { error: { codexErrorInfo: { responseStreamDisconnected: cut } } } },
+		});
+		expect(restartsMessage(retry({ httpStatusCode: null }))).toBe(true);
+		expect(restartsMessage(retry({ httpStatusCode: 429 }))).toBe(true);
+		expect(restartsMessage(retry("stream disconnected"))).toBe(false);
+		expect(
+			restartsMessage({ _meta: { codex: { threadStatus: { type: FACTS.threadStatus.failure } } } }),
+		).toBe(false);
+		expect(restartsMessage({ _meta: { codex: { error: { codexErrorInfo: "other" } } } })).toBe(
+			false,
+		);
+		for (const value of [null, "x", [], {}, { _meta: [] }, { _meta: { codex: [] } }]) {
+			expect(restartsMessage(value)).toBe(false);
+		}
+		expect(codexPackage.restartsMessage(retry({}))).toBe(true);
 	});
 });

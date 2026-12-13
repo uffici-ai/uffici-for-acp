@@ -5,6 +5,7 @@
 
 import {
 	chmodSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	readdirSync,
@@ -14,7 +15,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { InstanceNotReady } from "@uffici-for-acp/core";
 import { afterEach, describe, expect, it } from "vitest";
@@ -42,7 +43,13 @@ import {
 } from "../src/home.ts";
 import { PLUGIN_LOG_FILE, pluginRunOptions } from "../src/local-logs.ts";
 import { MANAGED_PREFERENCE, POLICY_DIR } from "../src/policy.ts";
-import { adapterEntry, PROGRAM_HASH_FILE, programDir, programPath } from "../src/program.ts";
+import {
+	adapterEntry,
+	hashFile,
+	PROGRAM_HASH_FILE,
+	programDir,
+	programPath,
+} from "../src/program.ts";
 import { CANARY_NAME } from "../src/sandbox-check.ts";
 import { configHash, parseConfig } from "../src/toml.ts";
 import { makeRig, type Rig, rigOptions } from "./support/plugin-dir.ts";
@@ -308,6 +315,33 @@ describe("start", () => {
 		const refused = { reason: "drift", detail: "unknown_file" };
 		await expect(detectDrift(made.instance, options)).rejects.toMatchObject(refused);
 		await expect(start(made.instance, ENV, {}, options)).rejects.toMatchObject(refused);
+	});
+
+	it("starts both versions after an upgrade to another program and a forced rollback", async () => {
+		const made = await rig();
+		const older = rigOptions(made);
+		layoutHome(made.instance, older);
+		await start(made.instance, ENV, {}, older);
+		// The upgrade: another version's directory beside it, another program, its own record.
+		const newerDir = join(dirname(made.pluginDir), "1.1.0");
+		cpSync(made.pluginDir, newerDir, { recursive: true });
+		const newerProgram = programPath(newerDir, made.system, made.arch);
+		writeFileSync(newerProgram, `${readFileSync(newerProgram, "utf8")}# 1.1.0\n`);
+		writeFileSync(join(newerDir, PROGRAM_HASH_FILE), `${await hashFile(newerProgram)}\n`);
+		const newer = { ...older, pluginDir: newerDir };
+		for (const options of [newer, older, newer]) {
+			expect(await detectDrift(made.instance, options)).toEqual([]);
+			await start(made.instance, ENV, {}, options);
+		}
+		// Each version's record is its own: the newer record beside the older program refuses.
+		writeFileSync(
+			join(made.pluginDir, PROGRAM_HASH_FILE),
+			readFileSync(join(newerDir, PROGRAM_HASH_FILE)),
+		);
+		await expect(start(made.instance, ENV, {}, older)).rejects.toMatchObject({
+			reason: "drift",
+			detail: "program_changed",
+		});
 	});
 
 	it("refuses a changed program, a missing program, a missing record and a missing adapter", async () => {
