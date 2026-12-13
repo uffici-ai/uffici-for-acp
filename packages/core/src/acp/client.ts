@@ -225,7 +225,8 @@ export interface AcpClientOptions {
 	/** What the core read from the plugin's own environment for the agent. */
 	readonly env: Readonly<Record<string, string>>;
 	readonly clock: Clock;
-	readonly log: Pick<LogShipper, "info" | "warn" | "error" | "debug">;
+	readonly log: Pick<LogShipper, "info" | "warn" | "error" | "debug"> &
+		Partial<Pick<LogShipper, "harness">>;
 	readonly store: SessionStore;
 	/** The wire's side of readiness: `ready()` and `reportStatus`. */
 	readonly wire: Pick<ReadinessWire, "ready" | "reportStatus">;
@@ -263,6 +264,8 @@ export class AcpClient {
 	private readonly pkg: HarnessPackage;
 	private readonly clock: Clock;
 	private readonly log: AcpClientOptions["log"];
+	/** The drift kinds the last start's check read; `undefined` before any start. */
+	private startDrift: readonly string[] | undefined;
 	private readonly store: SessionStore;
 	private readonly settings: SettingsHolder;
 	private readonly maxOpenSessions: number;
@@ -453,6 +456,22 @@ export class AcpClient {
 
 	private everReady = false;
 
+	/**
+	 * The instance's drift for a hello (#3421 requirement 7): what the last start's check read,
+	 * with what the package has found since (a kind raised while running, kept on disk) —
+	 * `undefined` before any start, so a hello never reports a home not yet laid out.
+	 */
+	async instanceDrift(): Promise<readonly string[] | undefined> {
+		if (this.startDrift === undefined) return undefined;
+		let since: readonly string[] = [];
+		try {
+			since = await this.pkg.detectDrift(this.instance());
+		} catch {
+			// The start's reading still stands.
+		}
+		return [...new Set([...this.startDrift, ...since])].sort();
+	}
+
 	private async startChecks(): Promise<CheckResult> {
 		// 🔴 #3427: never a start while the instance still holds another organization's
 		// sessions and sign-in: the clear is retried at the next stop.
@@ -462,6 +481,8 @@ export class AcpClient {
 		if (!layout.ok) return layout;
 		const drift = await runCheck(() => this.pkg.detectDrift(instance), "home");
 		if (!drift.ok) return drift;
+		// #3421 requirement 7: what the drift check read at this start, for every later hello.
+		this.startDrift = drift.value;
 		const signIn = await runCheck(() => this.pkg.signInState(instance), "home");
 		if (!signIn.ok) return signIn;
 		if (signIn.value === "not_signed_in") return { ok: false, reason: "sign_in_required" };
@@ -507,7 +528,9 @@ export class AcpClient {
 	): Promise<true | CheckResult> {
 		let proc: AgentProcess;
 		try {
-			proc = await AgentProcess.spawn(command);
+			// #3421: the adapter's stderr, line by line, to the shipper's `harness` source only.
+			const harness = this.log.harness?.bind(this.log);
+			proc = await AgentProcess.spawn(command, harness);
 		} catch {
 			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "spawn" });
 			return { ok: false };

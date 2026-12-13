@@ -147,12 +147,19 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 	const local =
 		options.logFile === undefined ? undefined : localLogSinks(options.logFile, options.stderr);
 	const stderr = local?.stderr ?? options.stderr;
+	// #3421 requirement 7: every hello carries the instance's drift as its last start read
+	// it; the client is built below, and before its first start the kind is left out.
+	let readInstanceDrift = async (): Promise<readonly string[] | undefined> => undefined;
 	const wire = new WireClient({
 		pkg,
 		instance,
 		env,
 		clock,
 		pluginVersion,
+		drift: async () => {
+			const kinds = await readInstanceDrift();
+			return kinds === undefined ? undefined : { instance: kinds };
+		},
 		...(stderr === undefined ? {} : { stderr }),
 		...(local === undefined ? {} : { logMirror: local.mirror }),
 		...(options.signals === undefined ? {} : { signals: options.signals }),
@@ -176,7 +183,7 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 	// exists before the client does; the refresh below takes it over once it is built.
 	let refreshProbing = (): boolean => false;
 	const store = new SessionStore(instance.dataDir);
-	const client = new AcpClient({
+	const client: AcpClient = new AcpClient({
 		pkg,
 		instance,
 		env: agentEnvironment(env),
@@ -198,6 +205,7 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 			if (!refreshProbing()) report();
 		},
 	});
+	readInstanceDrift = () => client.instanceDrift();
 	const currentInstance = (): Instance => ({ ...instance, machine: facts });
 	// What the instance holds, reported whenever it may have changed (#3432). Each
 	// report is numbered when triggered and gathers its facts asynchronously; one

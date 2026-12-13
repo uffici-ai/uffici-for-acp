@@ -710,6 +710,24 @@ describe("the adapter's process", () => {
 		expect(statSync(file).mode & 0o777).toBe(0o600);
 	});
 
+	it("🔴 hands every adapter stderr line to the shipper's hook, and still keeps a local copy (#3421)", async () => {
+		const file = join(dir(), "adapter-stderr.log");
+		const lines: string[] = [];
+		const agent = await AgentProcess.spawn(
+			{
+				command: process.execPath,
+				args: ["-e", "process.stderr.write('one\\ntwo\\n')"],
+				env: {},
+				stderrFile: file,
+			},
+			(line) => lines.push(line),
+		);
+		await agent.exited;
+		await until(() => lines.length === 2);
+		expect(lines).toEqual(["one", "two"]);
+		await until(() => readFileSync(file, "utf8") === "one\ntwo\n");
+	});
+
 	it("moves a stderr file past its bound aside once and starts a fresh one", () => {
 		const file = join(dir(), "adapter-stderr.log");
 		writeFileSync(file, "x".repeat(LOCAL_LOG_MAX_BYTES + 1));

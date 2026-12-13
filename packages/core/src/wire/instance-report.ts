@@ -8,7 +8,7 @@
  * 0600, temp + rename), for the doctor.
  */
 
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { CatalogModel, SettingsInForce, SignInState } from "../harness-package.ts";
@@ -195,4 +195,46 @@ export function writeInstanceReport(
 	} catch {
 		// The report still went; only the doctor's copy is missing.
 	}
+}
+
+/** One settings key as the doctor reads it back from the kept report. */
+export interface KeptSettingKey {
+	readonly state?: unknown;
+	readonly reason?: unknown;
+	readonly value?: unknown;
+}
+
+/** The last report sent, as the doctor reads it: only the fields a line uses, each checked. */
+export interface KeptInstanceReport {
+	readonly signInState?: string;
+	readonly settingsInForce?: { readonly keys?: Readonly<Record<string, KeptSettingKey>> };
+}
+
+/**
+ * The last `instance.report` the plugin sent, from `instance-report.json` (#3432), for the
+ * doctor, which runs as its own process; `undefined` when there is none or it cannot be read.
+ */
+export function readInstanceReport(dataDir: string): KeptInstanceReport | undefined {
+	if (dataDir === "") return undefined;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(readFileSync(join(dataDir, INSTANCE_REPORT_FILE), "utf8"));
+	} catch {
+		return undefined;
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+	const raw = parsed as Record<string, unknown>;
+	const report: {
+		signInState?: string;
+		settingsInForce?: NonNullable<KeptInstanceReport["settingsInForce"]>;
+	} = {};
+	if (typeof raw.signInState === "string") report.signInState = raw.signInState;
+	const settings = raw.settingsInForce;
+	if (typeof settings === "object" && settings !== null && !Array.isArray(settings)) {
+		const keys = (settings as { keys?: unknown }).keys;
+		if (typeof keys === "object" && keys !== null && !Array.isArray(keys)) {
+			report.settingsInForce = { keys: keys as Record<string, KeptSettingKey> };
+		}
+	}
+	return report;
 }

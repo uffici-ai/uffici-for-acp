@@ -1,5 +1,6 @@
 /**
- * The plugin's own log lines, on their way to the companion as `logs.push`.
+ * The plugin's own log lines and its harness's standard error, on their way to the
+ * companion as `logs.push` (sources `plugin` and `harness`, #3421).
  *
  * The plugin redacts nothing: secret shapes are the companion's redactor's, which
  * it applies to every line it is handed. The plugin's part is the bounds and ONE
@@ -19,7 +20,7 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 /** One line as `logs.push` carries it. */
 export interface PushEntry {
 	readonly ts: string;
-	readonly source: "plugin";
+	readonly source: "plugin" | "harness";
 	readonly level: LogLevel;
 	readonly logger?: string;
 	readonly message: string;
@@ -32,6 +33,8 @@ export type PushAnswer =
 	| { readonly ok: false };
 
 export const MAX_ENTRIES_PER_PUSH = 500;
+/** The most one push carries, in bytes of its entries (#3421 requirement 1): 200 KiB. */
+export const MAX_PUSH_BYTES = 200 * 1024;
 export const MAX_MESSAGE_CHARS = 16_000;
 export const MAX_ATTR_VALUE_CHARS = 512;
 export const MAX_ATTRS_BYTES = 4_096;
@@ -130,12 +133,31 @@ export class LogShipper {
 		this.log("error", message, attrs);
 	}
 
+	/**
+	 * Queues one line of the harness's standard error (#3421 requirement 1), under the same
+	 * bounds, token check and package filter as the plugin's own. Its level is fixed (the
+	 * package fixes how much the harness writes); the companion applies the agent's harness
+	 * floor, never the plugin's.
+	 */
+	harness(line: string): void {
+		this.queueLine("harness", "info", line, undefined);
+	}
+
 	/** Queues one line, bounded; a line holding the wire token is dropped whole. */
 	log(level: LogLevel, message: string, attrs?: Readonly<Record<string, unknown>>): void {
 		if (LEVELS.indexOf(level) < LEVELS.indexOf(this.floor)) {
 			this.dropped += 1;
 			return;
 		}
+		this.queueLine("plugin", level, message, attrs);
+	}
+
+	private queueLine(
+		source: PushEntry["source"],
+		level: LogLevel,
+		message: string,
+		attrs: Readonly<Record<string, unknown>> | undefined,
+	): void {
 		const token = this.options.token();
 		if (containsToken({ message, ...(attrs ?? {}) }, token)) {
 			this.refused += 1;
@@ -144,9 +166,12 @@ export class LogShipper {
 		const bounded = boundAttrs(attrs);
 		let entry: LogEntry | null = {
 			ts: new Date((this.options.wallNow ?? Date.now)()).toISOString(),
-			source: "plugin",
+			source,
 			level,
-			logger: clip(this.options.logger ?? "uffici", LOGGER_MAX_CHARS),
+			logger: clip(
+				source === "harness" ? "stderr" : (this.options.logger ?? "uffici"),
+				LOGGER_MAX_CHARS,
+			),
 			message: clip(message, MAX_MESSAGE_CHARS),
 			...(bounded === undefined ? {} : { attrs: bounded }),
 		};
@@ -176,7 +201,16 @@ export class LogShipper {
 		if (this.queue.length === 0 || (this.options.wallNow ?? Date.now)() < this.pausedUntil) {
 			return Promise.resolve();
 		}
-		const batch = this.queue.splice(0, MAX_ENTRIES_PER_PUSH);
+		// At most MAX_ENTRIES_PER_PUSH lines and MAX_PUSH_BYTES; a single line is always within it.
+		let take = 0;
+		let bytes = 0;
+		while (take < Math.min(this.queue.length, MAX_ENTRIES_PER_PUSH)) {
+			const size = Buffer.byteLength(JSON.stringify(this.queue[take]));
+			if (take > 0 && bytes + size > MAX_PUSH_BYTES) break;
+			bytes += size;
+			take += 1;
+		}
+		const batch = this.queue.splice(0, take);
 		this.queuedBytes -= batch.reduce(
 			(sum, entry) => sum + Buffer.byteLength(JSON.stringify(entry)),
 			0,

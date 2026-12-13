@@ -29,6 +29,7 @@ import { PLUGIN_VERSION } from "../version.ts";
 import { EXIT, WIRE_SOCKET_VARIABLE, wireAddress } from "./address.ts";
 import { encodeFrame, judgeFrame, MAX_CALL_PAYLOAD_BYTES } from "./frames.ts";
 import {
+	boundDrift,
 	type HelloDrift,
 	type HelloFacts,
 	HelloUnavailable,
@@ -212,8 +213,12 @@ export interface WireClientOptions {
 	readonly instance: Instance;
 	readonly env?: NodeJS.ProcessEnv;
 	readonly pluginVersion?: string;
-	/** What the core read of the harness's drift, for the hello's slots. */
-	readonly drift?: HelloDrift;
+	/**
+	 * What the core read of the harness's drift, for the hello's slots: a value, or a reader
+	 * asked again for every hello (#3421: the instance's drift as its last start read it).
+	 * A reader that throws leaves the hello without drift; it never stops one.
+	 */
+	readonly drift?: HelloDrift | (() => Promise<HelloDrift | undefined>);
 	readonly clock?: Clock;
 	/** The machine's wall clock, read only when a brief arrives. */
 	readonly wallNow?: () => number;
@@ -418,6 +423,16 @@ export class WireClient {
 		return this.finished;
 	}
 
+	private async readDrift(): Promise<HelloDrift | undefined> {
+		const drift = this.options.drift;
+		if (typeof drift !== "function") return drift;
+		try {
+			return await drift();
+		} catch {
+			return undefined;
+		}
+	}
+
 	private async start(): Promise<void> {
 		const socket = this.env[WIRE_SOCKET_VARIABLE];
 		if (socket === undefined || socket === "") {
@@ -426,10 +441,11 @@ export class WireClient {
 			return;
 		}
 		try {
+			const drift = await this.readDrift();
 			this.facts = await helloFacts(this.options.pkg, this.options.instance, {
 				pluginVersion: this.options.pluginVersion ?? PLUGIN_VERSION,
 				processId: this.processId,
-				...(this.options.drift === undefined ? {} : { drift: this.options.drift }),
+				...(drift === undefined ? {} : { drift }),
 			});
 		} catch (error) {
 			const missing = error instanceof HelloUnavailable ? error.missing : "the harness";
@@ -544,6 +560,24 @@ export class WireClient {
 
 	// ─── The connection ─────────────────────────────────────────────────────
 
+	/**
+	 * A reconnect: the drift is read again first (#3421 — every hello carries the reading
+	 * as it stands), then the connection opens.
+	 */
+	private reopen(): void {
+		if (typeof this.options.drift !== "function") {
+			this.open();
+			return;
+		}
+		void this.readDrift().then((read) => {
+			if (this.stopping || this.facts === undefined) return;
+			const { drift: _previous, ...rest } = this.facts;
+			const drift = boundDrift(read);
+			this.facts = { ...rest, ...(drift === undefined ? {} : { drift }) };
+			this.open();
+		});
+	}
+
 	private open(): void {
 		if (this.stopping) return;
 		const facts = this.facts as HelloFacts;
@@ -578,7 +612,7 @@ export class WireClient {
 		if (this.stopping) return;
 		this.attempt += 1;
 		this.reconnectTimer = this.clock.setTimeout(
-			() => this.open(),
+			() => this.reopen(),
 			reconnectDelayMs(this.attempt, this.options.random),
 		);
 	}

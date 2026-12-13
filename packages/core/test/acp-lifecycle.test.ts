@@ -338,6 +338,19 @@ describe("readiness", () => {
 		expect(current.readies()).toBe(0);
 	});
 
+	it("🔴 gives a hello no instance drift before a start, then what the start read with what is found since (#3421)", async () => {
+		let found: readonly string[] = ["config_hash"];
+		rig = await AcpRig.start({ pkg: { detectDrift: async () => found }, noBoot: true });
+		const current = rig;
+		// Before the first start: no reading — never a home not yet laid out reported as drift.
+		expect(await current.client.instanceDrift()).toBeUndefined();
+		await current.client.boot();
+		found = ["permission_request"];
+		expect(await current.client.instanceDrift()).toEqual(["config_hash", "permission_request"]);
+		found = [];
+		expect(await current.client.instanceDrift()).toEqual(["config_hash"]);
+	});
+
 	it("reports every NotReadyReason on some path", async () => {
 		const paths: Record<NotReadyReason, NonNullable<AcpRigOptions["pkg"]>> = {
 			sign_in_required: { signInState: async () => "not_signed_in" },

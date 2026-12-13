@@ -79,4 +79,19 @@ describe("the plugin's hello", () => {
 		).toHaveLength(8);
 		expect(newProcessId()).not.toBe(newProcessId());
 	});
+
+	it("🔴 carries an instance's drift as codes only: a path or another shape never reaches the wire (#3421)", async () => {
+		const facts = await helloFacts(testPackage({}), instance, {
+			pluginVersion: "1.0.0",
+			processId: newProcessId(),
+			drift: {
+				instance: ["config_hash", "permission_request", "home/config.toml", "X", "config_hash"],
+			},
+		});
+		expect(facts.drift).toEqual({ instance: ["config_hash", "permission_request"] });
+		expect(disposition(JSON.stringify(pluginHello(facts, TOKEN)))).toBe("valid");
+		expect(
+			boundDrift({ instance: Array.from({ length: 20 }, (_, i) => `k${i}`) })?.instance,
+		).toHaveLength(16);
+	});
 });

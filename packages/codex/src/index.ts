@@ -17,7 +17,6 @@ import {
 	InstanceNotReady,
 	type LogEntry,
 	type MachineFacts,
-	NotImplemented,
 	type PermissionContext,
 	type PermissionRequest,
 	type Settings,
@@ -32,6 +31,7 @@ import {
 	InvalidSettings,
 	withheldFor,
 } from "./config.ts";
+import { codexDoctorLines } from "./doctor.ts";
 import { classifyFailure, restartsMessage } from "./failures.ts";
 import { prepareFolder, RESERVED_FOLDER_NAMES } from "./folder.ts";
 import { buildLimitsHint } from "./hint.ts";
@@ -45,6 +45,7 @@ import {
 	recordRunningDrift,
 	start,
 } from "./home.ts";
+import { codexLogRules } from "./log-rules.ts";
 import { modeConfirmed } from "./mode.ts";
 import { type CatalogModel, contextWindowFor, foldModelCatalog, modelChoice } from "./model.ts";
 import {
@@ -71,14 +72,21 @@ import {
 	userHomeOf,
 	withAcceptedFolders,
 } from "./settings.ts";
+import { SignInTracker } from "./sign-in-state.ts";
 import { clearInstance, type SignOutRunner, signInState } from "./sign-out.ts";
 import { setSessionTitle } from "./title.ts";
 
 /** The harness kind: the manifest's `harness` and the hello's. */
 export const CODEX_KIND = "codex";
 
-/** The package's own doctor lines, in the order they print. */
-export const CODEX_DOCTOR_LINES: readonly DoctorLine[] = [];
+/** The doctor's sandbox check's bound: inside the companion's 30 s for the whole step. */
+export const DOCTOR_SANDBOX_TIMEOUT_MS = 20_000;
+
+/** The package's own doctor lines' ids and order (#3421), against a stand-in sandbox. */
+export const CODEX_DOCTOR_LINES: readonly DoctorLine[] = codexDoctorLines({
+	pluginDir: "",
+	sandbox: async () => "ok",
+});
 
 /** #3388 requirement 16: one turn's fixed limit, never a setting. */
 export const TURN_LIMIT_MS = 300_000;
@@ -92,12 +100,14 @@ export const RESERVED_PROMPT_PREFIXES = ["/"] as const;
 /** Requirement 17: one adapter and one Codex process serve every conversation. */
 export const MAX_OPEN_SESSIONS = 32;
 
-function notYet(member: string): never {
-	throw new NotImplemented(member);
-}
-
 /** The package for a plugin directory and an environment: the bundle's own, or a test's. */
-export function createCodexPackage(options: HomeOptions & { readonly signOut?: SignOutRunner }) {
+export function createCodexPackage(
+	options: HomeOptions & { readonly signOut?: SignOutRunner; readonly now?: () => number },
+) {
+	/** The sign-in as the adapter answered it (#3387 requirement 10). */
+	const signIn = new SignInTracker(options.now);
+	/** The log rules for the codex home they were built for (#3421). */
+	let logRules: { home: string; rule: (entry: LogEntry) => LogEntry | null } | undefined;
 	/** The settings the last start was passed: what is in force. */
 	let inForce: CodexSettings = DEFAULT_SETTINGS;
 	/** The instance the last start served, for drift raised while running. */
@@ -112,6 +122,18 @@ export function createCodexPackage(options: HomeOptions & { readonly signOut?: S
 	let runningAdapter: string | undefined;
 	/** The adapter's live model catalog, from its last session answer (#3605). */
 	let catalog: CatalogModel[] | undefined;
+	const runSandboxCheck = (instance: Instance, timeoutMs?: number) => {
+		const paths = homePaths(instance);
+		return sandboxCheck({
+			program: programPath(options.pluginDir, options.system, options.arch),
+			instanceHome: instance.home,
+			codexHome: paths.codexHome,
+			osHome: paths.osHome,
+			dataDir: instance.dataDir,
+			path: options.env?.PATH,
+			...(timeoutMs === undefined ? {} : { timeoutMs }),
+		});
+	};
 	const checkFolders = (instance: Instance, settings: CodexSettings): FolderVerdicts =>
 		checkExtraFolders(settings, {
 			place: instancePlace(instance, options),
@@ -192,22 +214,21 @@ export function createCodexPackage(options: HomeOptions & { readonly signOut?: S
 			}
 		},
 		detectDrift: async (instance: Instance) => detectDrift(instance, options),
-		doctorChecks: () => notYet("doctorChecks"),
-		sandboxCheck: async (instance: Instance) => {
-			const paths = homePaths(instance);
-			return sandboxCheck({
-				program: programPath(options.pluginDir, options.system, options.arch),
-				instanceHome: instance.home,
-				codexHome: paths.codexHome,
-				osHome: paths.osHome,
-				dataDir: instance.dataDir,
-				path: options.env?.PATH,
-			});
-		},
+		// #3421 requirement 8, #3387 requirement 14: printed by `doctor.js` after the core's.
+		doctorChecks: () =>
+			codexDoctorLines({
+				pluginDir: options.pluginDir,
+				sandbox: (instance) => runSandboxCheck(instance, DOCTOR_SANDBOX_TIMEOUT_MS),
+				...(options.policyRoot === undefined ? {} : { policyRoot: options.policyRoot }),
+				...(options.system === undefined ? {} : { system: options.system }),
+			}),
+		sandboxCheck: async (instance: Instance) => runSandboxCheck(instance),
 		maxOpenSessions: MAX_OPEN_SESSIONS,
 		sessionOptions: (conversation: ConversationRef, machine: MachineFacts) =>
 			sessionOptions(conversation, machine),
 		confirmMode: async (session: HarnessSession) => {
+			// Called only once a session opened: the adapter accepted the sign-in.
+			signIn.opened(served?.dataDir);
 			const confirmed = modeConfirmed(session.modeState);
 			if (!confirmed && served !== undefined) recordRunningDrift(served.dataDir, "mode");
 			return { confirmed };
@@ -251,10 +272,12 @@ export function createCodexPackage(options: HomeOptions & { readonly signOut?: S
 		},
 		withheldPlatformTools: (_instance: Instance) => withheldFor(inForce),
 		turnLimitMs: () => TURN_LIMIT_MS,
-		// #3387 requirement 10 reduced: the package never claims a sign-in it has not
-		// seen; a turn refused "auth required" closes as `not_signed_in` (classifyFailure).
-		// It claims "not signed in" only for an instance it signed out itself (#3427).
-		signInState: async (instance: Instance) => signInState(instance),
+		// #3387 requirement 10: what the adapter answered (the tracker), after the instance
+		// the package signed out itself (#3427) — never a sign-in file's content.
+		signInState: async (instance: Instance) => {
+			const marked = signInState(instance);
+			return marked === "not_signed_in" ? marked : signIn.state(instance.dataDir);
+		},
 		contextWindowTokens: async (_instance: Instance) => contextWindowFor(inForce, catalog),
 		// #3605: the adapter's own catalog, from its session answer — kept for the checks above
 		// and handed to the core, which reports it. Never Codex's own files, never a provider.
@@ -281,7 +304,11 @@ export function createCodexPackage(options: HomeOptions & { readonly signOut?: S
 			if (served !== undefined) recordRunningDrift(served.dataDir, "permission_request");
 			return answerUnexpectedRequest(request);
 		},
-		classifyFailure: (turn: TurnOutcome) => classifyFailure(turn),
+		classifyFailure: (turn: TurnOutcome) => {
+			const kind = classifyFailure(turn);
+			if (kind === "not_signed_in" || kind === "sign_in_expired") signIn.refused();
+			return kind;
+		},
 		restartsMessage: (update: unknown) => restartsMessage(update),
 		activityKind: createActivityReader(),
 		get limitsHint(): string {
@@ -289,8 +316,15 @@ export function createCodexPackage(options: HomeOptions & { readonly signOut?: S
 		},
 		reservedPromptPrefixes: RESERVED_PROMPT_PREFIXES,
 		mapQuestion: (elicitation: Elicitation) => mapQuestion(elicitation),
-		// #3421 owns the harness's own redaction; until it lands a line passes as the core redacted it.
-		logLineFilter: (entry: LogEntry) => entry,
+		// #3421 requirement 2: the codex home's paths and email shapes, for the instance the
+		// last start served (the email rule alone before any start); built once per home.
+		logLineFilter: (entry: LogEntry) => {
+			const home = served === undefined ? "" : homePaths(served).codexHome;
+			if (logRules === undefined || logRules.home !== home) {
+				logRules = { home, rule: codexLogRules(home) };
+			}
+			return logRules.rule(entry);
+		},
 	} satisfies HarnessPackage;
 }
 

@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { MachineFacts } from "../src/harness-package.ts";
+import type { HarnessPackage, MachineFacts } from "../src/harness-package.ts";
 import {
 	agentEnvironment,
 	COMPANION_VARIABLE_PREFIX,
@@ -43,7 +43,15 @@ afterEach(async () => {
 	standIn = undefined;
 });
 
-async function assembled(options: { logFile?: boolean; clock?: FakeClock } = {}): Promise<{
+async function assembled(
+	options: {
+		logFile?: boolean;
+		clock?: FakeClock;
+		/** What the adapter writes to its stderr at start (#3421). */
+		agentStderr?: string;
+		logLineFilter?: HarnessPackage["logLineFilter"];
+	} = {},
+): Promise<{
 	plugin: Plugin;
 	machines: MachineFacts[];
 	agentEnv: Readonly<Record<string, string>>[];
@@ -84,8 +92,11 @@ async function assembled(options: { logFile?: boolean; clock?: FakeClock } = {})
 	const pkg = testPackage({
 		start: async (_instance, env) => {
 			agentEnv.push(env);
-			return command;
+			return options.agentStderr === undefined
+				? command
+				: { ...command, env: { ...command.env, SCRIPTED_STDERR: options.agentStderr } };
 		},
+		...(options.logLineFilter === undefined ? {} : { logLineFilter: options.logLineFilter }),
 		sessionOptions: (_conversation, machine) => {
 			machines.push(machine);
 			return { toolSeam: "acp" };
@@ -239,6 +250,65 @@ describe("a development build's local log", () => {
 		const token = readFileSync(companion.env().UFFICI_WIRE_TOKEN_FILE as string, "utf8").trim();
 		expect(token.length).toBeGreaterThan(0);
 		expect(text).not.toContain(token);
+	});
+});
+
+describe("the plugin's log shipping (#3421)", () => {
+	it("🔴 ships the adapter's stderr as `harness` lines through the package's filter, never the wire token or a prompt", async () => {
+		const PROMPT_CANARY = "prompt-canary-7Qe2";
+		const KEY_SHAPE = `sk-proj-${"Ab3_-".repeat(24)}`;
+		const made = await assembled({
+			agentStderr: [
+				"harness-canary-Lm8",
+				`a key ${KEY_SHAPE}`,
+				"mail person@example.com here",
+				"",
+			].join("\n"),
+			// The package's rule: an email shape removed (the Codex package's, in miniature).
+			logLineFilter: (entry) =>
+				typeof entry.message === "string"
+					? { ...entry, message: entry.message.replace(/\S+@\S+/g, "[email address]") }
+					: entry,
+		});
+		void made.plugin.run();
+		const stand = standIn as CompanionStandIn;
+		await until(() => stand.framesOf("ready").length === 1, 10_000);
+		stand.send({
+			...golden("brief"),
+			requestId: "r1",
+			conversationId: "c1",
+			deadline: new Date(Date.now() + 300_000).toISOString(),
+			delta: [
+				{
+					id: "entry_2",
+					cursor: "c0002",
+					at: "2026-09-17T14:02:00Z",
+					author: { type: "member", id: "member_2", label: "Ana Marques", self: false },
+					kind: "message",
+					text: `please ${PROMPT_CANARY}`,
+				},
+			],
+		});
+		await until(() => stand.framesOf("done").some((f) => f.requestId === "r1"), 10_000);
+		made.plugin.wire.log.info("plugin-canary-Zx4", { event: "plugin.canary" });
+		await made.plugin.wire.log.flush();
+		const shipped = stand
+			.framesOf("call")
+			.filter((frame) => frame.op === "logs.push")
+			.flatMap((frame) => (frame.payload as { entries: Record<string, unknown>[] }).entries);
+		const harness = shipped.filter((entry) => entry.source === "harness");
+		expect(harness.map((entry) => entry.message)).toEqual([
+			"harness-canary-Lm8",
+			// A key's shape is the companion's redactor's, never the plugin's: it goes on to it.
+			`a key ${KEY_SHAPE}`,
+			"mail [email address] here",
+		]);
+		expect(
+			shipped.some((entry) => entry.source === "plugin" && entry.message === "plugin-canary-Zx4"),
+		).toBe(true);
+		expect(JSON.stringify(shipped)).not.toContain(PROMPT_CANARY);
+		const token = readFileSync(stand.env().UFFICI_WIRE_TOKEN_FILE as string, "utf8").trim();
+		expect(JSON.stringify(shipped)).not.toContain(token);
 	});
 });
 

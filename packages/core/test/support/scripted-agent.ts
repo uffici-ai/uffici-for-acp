@@ -288,6 +288,8 @@ control.on("data", (chunk: string) => {
 		}
 	}
 });
+// A test's stderr lines (#3421): written once at start, for the log shipper to read.
+if (process.env.SCRIPTED_STDERR !== undefined) process.stderr.write(process.env.SCRIPTED_STDERR);
 control.on("error", () => process.exit(4));
 control.on("connect", () => report({ type: "hello", pid: process.pid }));
 process.on("SIGTERM", () => {

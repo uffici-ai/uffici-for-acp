@@ -133,6 +133,8 @@ describe("uffici-plugin.json", () => {
 			},
 			// `USER` and `LANG` alone: no `HOME`, no proxy or certificate variable.
 			run: { command: ["node", "${pluginDir}/index.js"], env: {}, passEnv: ["USER", "LANG"] },
+			// #3421: `uffici doctor` runs it and prints its lines under `plugin`.
+			doctor: { command: ["node", "${pluginDir}/doctor.js", "${instanceHome}", "${dataDir}"] },
 			notice: "NOTICE.txt",
 			instanceHome: "instances/codex",
 			// The folders under the person's home the harness keeps credentials in (#3431).

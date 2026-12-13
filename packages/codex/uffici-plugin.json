@@ -56,6 +56,9 @@
 		"env": {},
 		"passEnv": ["USER", "LANG"]
 	},
+	"doctor": {
+		"command": ["node", "${pluginDir}/doctor.js", "${instanceHome}", "${dataDir}"]
+	},
 	"notice": "NOTICE.txt",
 	"instanceHome": "instances/codex",
 	"denyRoots": ["~/.codex", "~/.claude"],

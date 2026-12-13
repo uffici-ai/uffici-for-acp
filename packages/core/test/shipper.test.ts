@@ -8,6 +8,7 @@ import {
 	MAX_ATTR_VALUE_CHARS,
 	MAX_ENTRIES_PER_PUSH,
 	MAX_MESSAGE_CHARS,
+	MAX_PUSH_BYTES,
 	MAX_QUEUED_BYTES,
 	MAX_QUEUED_ENTRIES,
 	type PushAnswer,
@@ -166,5 +167,40 @@ describe("LogShipper", () => {
 		tick(2_000);
 		await log.flush();
 		expect(pushes).toHaveLength(2);
+	});
+
+	it("🔴 ships a harness stderr line as source `harness`, under the token check, never the plugin's floor (#3421)", async () => {
+		const { log, pushes } = shipper((entries) => ({
+			ok: true,
+			payload: { accepted: entries.length, pluginLevel: "error" },
+		}));
+		log.info("first");
+		await log.flush();
+		// The plugin's floor is now `error`: a plugin info line drops, a harness line does not.
+		log.info("dropped by the plugin floor");
+		log.harness("the harness said something");
+		log.harness(`a line with ${TOKEN} in it`);
+		await log.flush();
+		expect(pushes[1]).toEqual([
+			expect.objectContaining({
+				source: "harness",
+				level: "info",
+				logger: "stderr",
+				message: "the harness said something",
+			}),
+		]);
+		expect(log.refused).toBe(1);
+	});
+
+	it("🔴 holds one push to 200 KiB however many lines are queued (#3421)", async () => {
+		const { log, pushes } = shipper();
+		for (let i = 0; i < 40; i++) log.harness("x".repeat(MAX_MESSAGE_CHARS));
+		await log.flush();
+		const bytes =
+			pushes[0]?.reduce((sum, entry) => sum + Buffer.byteLength(JSON.stringify(entry)), 0) ?? 0;
+		expect(bytes).toBeLessThanOrEqual(MAX_PUSH_BYTES);
+		expect(pushes[0]?.length).toBeGreaterThan(1);
+		expect(pushes[0]?.length).toBeLessThan(40);
+		expect(log.queued.length).toBe(40 - (pushes[0]?.length ?? 0));
 	});
 });

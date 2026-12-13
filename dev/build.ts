@@ -24,6 +24,7 @@ export const STEP_BUNDLES: Readonly<Record<string, string>> = {
 	"preflight.js": "preflight.ts",
 	"install.js": "install.ts",
 	"sandbox-check.js": "sandbox-check.ts",
+	"doctor.js": "doctor.ts",
 };
 
 /** The staged directory of `kind` under `out`. */

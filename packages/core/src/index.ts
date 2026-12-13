@@ -31,6 +31,7 @@ export {
 	type DoctorLine,
 	doctorLineProblems,
 } from "./doctor/lines.ts";
+export { DOCTOR_EXIT, type DoctorRun, runDoctor } from "./doctor/run.ts";
 export {
 	harnessSettingsLine,
 	harnessSettingsText,
@@ -182,13 +183,21 @@ export {
 	WireClient,
 	type WireClientOptions,
 } from "./wire/client.ts";
-export { type HelloDrift, PREFETCH_MAX_BYTES } from "./wire/hello.ts";
+export {
+	DRIFT_SLOTS,
+	type HelloDrift,
+	INSTANCE_DRIFT_CODE,
+	PREFETCH_MAX_BYTES,
+} from "./wire/hello.ts";
 export {
 	boundInstanceFacts,
 	boundInstanceReport,
 	INSTANCE_REPORT_FILE,
 	type InstanceFacts,
 	type InstanceReport,
+	type KeptInstanceReport,
+	type KeptSettingKey,
+	readInstanceReport,
 } from "./wire/instance-report.ts";
 export { LEDGER_FILE, RequestLedger } from "./wire/ledger.ts";
 export { readWireToken, WIRE_TOKEN_FILE_VARIABLE, WireTokenUnavailable } from "./wire/token.ts";

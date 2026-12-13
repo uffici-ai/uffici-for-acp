@@ -160,6 +160,22 @@ describe("WireClient — ready and the not-ready report", () => {
 	});
 });
 
+describe("WireClient — the hello's drift (#3421)", () => {
+	it("🔴 asks the drift reader again for every hello, and sends none when it throws", async () => {
+		let answer: () => Promise<{ instance: string[] }> = async () => ({ instance: ["config_hash"] });
+		const r = await rig({ client: { drift: () => answer() } });
+		await until(() => r.standIn.framesOf("hello").length === 1);
+		expect(r.standIn.framesOf("hello")[0]?.drift).toEqual({ instance: ["config_hash"] });
+		answer = async () => {
+			throw new Error("unreadable");
+		};
+		r.standIn.drop();
+		await reconnect(r, 2);
+		await until(() => r.standIn.framesOf("hello").length === 2);
+		expect(r.standIn.framesOf("hello")[1]?.drift).toBeUndefined();
+	});
+});
+
 describe("WireClient — calls", () => {
 	it("holds at most 24 calls unanswered at once and resolves all 40", async () => {
 		const r = await rig({ hold: ["tools.list"] });

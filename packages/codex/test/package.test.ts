@@ -25,6 +25,7 @@ const IMPLEMENTED: readonly string[] = [
 	"kind",
 	"start",
 	"layoutHome",
+	"doctorChecks",
 	"disableOwnMemory",
 	"versions",
 	"adapterStarted",
