@@ -32,6 +32,12 @@ import approvalsReadRequestOp from "./v1/ops/approvals.read.request.schema.json"
 import approvalsReadResultOp from "./v1/ops/approvals.read.result.schema.json" with {
 	type: "json",
 };
+import conversationsStatusRequestOp from "./v1/ops/conversations.status.request.schema.json" with {
+	type: "json",
+};
+import conversationsStatusResultOp from "./v1/ops/conversations.status.result.schema.json" with {
+	type: "json",
+};
 import filesDownloadRequestOp from "./v1/ops/files.download.request.schema.json" with {
 	type: "json",
 };
@@ -40,6 +46,12 @@ import filesDownloadResultOp from "./v1/ops/files.download.result.schema.json" w
 };
 import filesFolderRequestOp from "./v1/ops/files.folder.request.schema.json" with { type: "json" };
 import filesFolderResultOp from "./v1/ops/files.folder.result.schema.json" with { type: "json" };
+import filesRemoveFolderRequestOp from "./v1/ops/files.remove_folder.request.schema.json" with {
+	type: "json",
+};
+import filesRemoveFolderResultOp from "./v1/ops/files.remove_folder.result.schema.json" with {
+	type: "json",
+};
 import filesUploadRequestOp from "./v1/ops/files.upload.request.schema.json" with { type: "json" };
 import filesUploadResultOp from "./v1/ops/files.upload.result.schema.json" with { type: "json" };
 import instanceReportRequestOp from "./v1/ops/instance.report.request.schema.json" with {
@@ -119,10 +131,14 @@ const OP_DOCUMENTS = {
 	"approvals.open.result": approvalsOpenResultOp,
 	"approvals.read.request": approvalsReadRequestOp,
 	"approvals.read.result": approvalsReadResultOp,
+	"conversations.status.request": conversationsStatusRequestOp,
+	"conversations.status.result": conversationsStatusResultOp,
 	"files.download.request": filesDownloadRequestOp,
 	"files.download.result": filesDownloadResultOp,
 	"files.folder.request": filesFolderRequestOp,
 	"files.folder.result": filesFolderResultOp,
+	"files.remove_folder.request": filesRemoveFolderRequestOp,
+	"files.remove_folder.result": filesRemoveFolderResultOp,
 	"files.upload.request": filesUploadRequestOp,
 	"files.upload.result": filesUploadResultOp,
 	"instance.report.request": instanceReportRequestOp,

@@ -313,7 +313,7 @@ export class WireClient {
 	private readonly greetedHandlers: Handler<Frame>[] = [];
 	private readonly settingsHandlers: Handler<Frame>[] = [];
 	private readonly refreshHandlers: Handler<Frame>[] = [];
-	private wireLostHook: (() => void | Promise<void>) | undefined;
+	private readonly wireLostHooks: (() => void | Promise<void>)[] = [];
 	private readonly onSigterm = () => void this.close();
 
 	constructor(private readonly options: WireClientOptions) {
@@ -394,9 +394,12 @@ export class WireClient {
 	onAckForced(handler: Handler<string>): void {
 		this.ackForcedHandlers.push(handler);
 	}
-	/** The core's hook when the wire is lost or the plugin stops; bounded to 5 s. */
+	/**
+	 * A hook for when the wire is lost or the plugin stops; every hook added runs, together,
+	 * bounded to 5 s.
+	 */
 	onWireLost(hook: () => void | Promise<void>): void {
-		this.wireLostHook = hook;
+		this.wireLostHooks.push(hook);
 	}
 
 	// ─── Lifecycle ──────────────────────────────────────────────────────────
@@ -478,10 +481,13 @@ export class WireClient {
 	}
 
 	private async runHook(): Promise<void> {
-		if (this.hookCalled || this.wireLostHook === undefined) return;
+		if (this.hookCalled || this.wireLostHooks.length === 0) return;
 		this.hookCalled = true;
-		const hook = this.wireLostHook;
-		await this.bounded(async () => hook(), SHUTDOWN_HOOK_MS);
+		const hooks = [...this.wireLostHooks];
+		await this.bounded(
+			() => Promise.allSettled(hooks.map(async (hook) => hook())),
+			SHUTDOWN_HOOK_MS,
+		);
 	}
 
 	/** Runs `work`, giving up on it after `ms` on the client's clock; never throws. */

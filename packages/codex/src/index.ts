@@ -57,6 +57,7 @@ import { mapQuestion } from "./questions.ts";
 import { answerUnexpectedRequest, classifyPermissionRequest } from "./requests.ts";
 import { sandboxCheck } from "./sandbox-check.ts";
 import { sessionOptions } from "./session-options.ts";
+import { removeSessionStore } from "./session-store.ts";
 import {
 	type Alignment,
 	alignSessionOptions,
@@ -233,7 +234,13 @@ export function createCodexPackage(options: HomeOptions) {
 			return folded;
 		},
 		beforeFirstPrompt: async (session: HarnessSession) => setSessionTitle(session),
-		removeSession: () => notYet("removeSession"),
+		// #3388 requirement 6 (W21): the WHOLE session store, every conversation's; the core
+		// calls it only while the adapter is stopped, and every other conversation reopens
+		// from Uffici's transcript.
+		removeSession: async (_sessionId: string, instance: Instance) => {
+			removeSessionStore(homePaths(instance).codexHome);
+			return "store" as const;
+		},
 		// #3388 requirement 5 is owed: the core's cancel ends the turn; the session stays open.
 		stopTurn: async (_session: HarnessSession) => {},
 		classifyPermissionRequest: (request: PermissionRequest, context?: PermissionContext) =>

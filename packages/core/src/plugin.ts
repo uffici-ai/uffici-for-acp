@@ -37,6 +37,7 @@ import type {
 import { openLocalLog } from "./log/local-file.ts";
 import { registerMemoryTools } from "./memory/tools.ts";
 import { questionHandlerFor } from "./questions.ts";
+import { RECONCILE_INTERVAL_MS, Reconciler } from "./sessions/reconcile.ts";
 import { SessionStore } from "./sessions/store.ts";
 import {
 	approvalsOf,
@@ -173,13 +174,14 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 	// #3606: whether a refresh's probe is running — read by the client's catalog callback, so it
 	// exists before the client does; the refresh below takes it over once it is built.
 	let refreshProbing = (): boolean => false;
+	const store = new SessionStore(instance.dataDir);
 	const client = new AcpClient({
 		pkg,
 		instance,
 		env: agentEnvironment(env),
 		clock,
 		log: wire.log,
-		store: new SessionStore(instance.dataDir),
+		store,
 		wire,
 		machine: () => facts,
 		tools: { transport, wire, ledger: wire.ledger },
@@ -271,7 +273,24 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 	// The memory and file tools' handlers replace the "not available" ones (#3262).
 	registerMemoryTools();
 	registerFileTools(pkg);
-	const runner = new TurnRunner({ wire, client, pkg, clock });
+	// #3427: a purged or left conversation leaves no session or folder on the machine.
+	let runnerRef: TurnRunner | undefined;
+	const reconciler = new Reconciler({
+		wire,
+		store,
+		sessions: client,
+		dataDir: instance.dataDir,
+		hasOpenRequest: (conversationId) => runnerRef?.hasOpenRequest(conversationId) ?? false,
+		workspace: () => facts.workspace,
+	});
+	const runner = new TurnRunner({
+		wire,
+		client,
+		pkg,
+		clock,
+		takeLeftLine: (conversationId) => reconciler.takeLeftLine(conversationId),
+	});
+	runnerRef = runner;
 	runner.attach();
 
 	let booted = false;
@@ -322,6 +341,14 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 			}
 			settings.boot(chosen.choice);
 		}
+		// #3427: the reconcile timer stops with the wire or the plugin, registered before the
+		// boot so a wire lost while booting stops it too; nothing reschedules afterwards.
+		let reconcileTimer: unknown;
+		let reconcileStopped = false;
+		wire.onWireLost(() => {
+			reconcileStopped = true;
+			clock.clearTimeout(reconcileTimer);
+		});
 		// A boot that fails reports the instance not ready through readiness; the
 		// wire stays up so the companion hears why.
 		bootDone = client
@@ -340,6 +367,15 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 			.finally(() => {
 				booting = false;
 				report();
+				// #3427: the first pass after the start, then every six hours.
+				const reconcileNow = (): void => {
+					if (reconcileStopped) return;
+					void reconciler.pass().catch(() => {
+						wire.log.warn("reconcile.pass_failed", { event: "reconcile.pass_failed" });
+					});
+					reconcileTimer = clock.setTimeout(reconcileNow, RECONCILE_INTERVAL_MS);
+				};
+				reconcileNow();
 				const waiting = beforeBoot;
 				beforeBoot = undefined;
 				if (waiting !== undefined) applier.receive(waiting.value);

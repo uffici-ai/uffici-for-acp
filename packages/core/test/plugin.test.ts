@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MachineFacts } from "../src/harness-package.ts";
 import {
@@ -20,6 +20,7 @@ import {
 	machineFactsOf,
 	type Plugin,
 } from "../src/plugin.ts";
+import { RECONCILE_INTERVAL_MS, Reconciler } from "../src/sessions/reconcile.ts";
 import { WIRE_LOST_MS } from "../src/wire/client.ts";
 import { alive, ScriptedAgent, until } from "./support/acp-rig.ts";
 import { ALL_FEATURES } from "./support/client-rig.ts";
@@ -181,6 +182,22 @@ describe("the assembled plugin's stops", () => {
 		await made.plugin.wire.close();
 		await until(() => !alive(pid as number), 10_000);
 		await until(() => !alive(child as number), 10_000);
+	});
+
+	it("runs a reconcile pass after the start and every six hours, and none once the plugin is stopped (#3427)", async () => {
+		const passes = vi.spyOn(Reconciler.prototype, "pass");
+		const clock = new FakeClock();
+		const made = await assembled({ clock });
+		void made.plugin.run();
+		const companion = standIn as CompanionStandIn;
+		await until(() => companion.framesOf("ready").length === 1, 10_000);
+		await until(() => passes.mock.calls.length === 1, 10_000);
+		clock.advance(RECONCILE_INTERVAL_MS);
+		expect(passes).toHaveBeenCalledTimes(2);
+		await made.plugin.wire.close();
+		clock.advance(RECONCILE_INTERVAL_MS * 3);
+		expect(passes).toHaveBeenCalledTimes(2);
+		passes.mockRestore();
 	});
 
 	it("ends the adapter's process group when the wire to the companion is lost", async () => {

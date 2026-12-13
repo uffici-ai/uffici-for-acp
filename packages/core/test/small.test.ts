@@ -41,7 +41,14 @@ describe("doctor lines", () => {
 	const line = (id: string): DoctorLine => ({ id, run: async () => ({ ok: true, text: id }) });
 
 	it("holds the core's one line, harness_settings, and passes", () => {
-		expect(CORE_DOCTOR_LINES.map((entry) => entry.id)).toEqual(["harness_settings", "approvals"]);
+		expect(CORE_DOCTOR_LINES.map((entry) => entry.id)).toEqual([
+			"harness_settings",
+			"approvals",
+			"sessions",
+			"orphan_folders",
+			"unknown_entries",
+			"reconcile",
+		]);
 		expect(doctorLineProblems([CORE_DOCTOR_LINES])).toEqual([]);
 	});
 

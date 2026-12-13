@@ -412,8 +412,14 @@ export interface HarnessPackage {
 
 	/** Once for every NEW session, after `confirmMode` and before its first prompt. */
 	beforeFirstPrompt(session: HarnessSession): Promise<void>;
-	/** Removes everything the harness keeps for that session, or throws stating it cannot. */
-	removeSession(sessionId: string): Promise<void>;
+	/**
+	 * Removes everything the harness keeps for that session, or throws stating it cannot.
+	 * Called only while the adapter is stopped, with the instance it runs in. A package
+	 * whose harness keeps sessions in a shared store removes the whole store and answers
+	 * `"store"` (#3427): every session of the instance is then gone, and the core opens
+	 * each conversation's next session fresh, from Uffici's transcript.
+	 */
+	removeSession(sessionId: string, instance: Instance): Promise<"store" | undefined | void>;
 	/** Called last by the core's turn end, after the cancel and the pending answers. */
 	stopTurn(session: HarnessSession): Promise<void>;
 	/**

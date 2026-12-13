@@ -84,6 +84,8 @@ interface RequestState {
 	settingsLimitMs?: number;
 	/** The brief's system-side block, rendered once (#3259). */
 	systemBlock?: string;
+	/** The left line this request's prompt carries (#3427), "" for none; taken once. */
+	leftLine?: string;
 	/** Resolved with the opener's entries when the companion sends it. */
 	readonly opener: Promise<readonly unknown[]>;
 	receiveOpener: (entries: readonly unknown[]) => void;
@@ -104,6 +106,11 @@ export interface TurnRunnerOptions {
 	readonly clock: Clock;
 	/** The source of a prompt's fence delimiter; the system's by default (tests seed it). */
 	readonly randomBytes?: (size: number) => Uint8Array;
+	/**
+	 * The fixed line for a conversation whose folder was removed when the agent left it
+	 * (#3427), taken once: the next brief's prompt carries it and it is dropped.
+	 */
+	readonly takeLeftLine?: (conversationId: string) => string | undefined;
 }
 
 export class TurnRunner {
@@ -124,7 +131,10 @@ export class TurnRunner {
 		this.clock = options.clock;
 		this.log = options.wire.log;
 		this.randomBytes = options.randomBytes;
+		this.takeLeftLine = options.takeLeftLine;
 	}
+
+	private readonly takeLeftLine: ((conversationId: string) => string | undefined) | undefined;
 
 	/** Takes every brief, cancel, release and forced ack of the wire, and shuts down with it. */
 	attach(): void {
@@ -139,8 +149,8 @@ export class TurnRunner {
 		this.wire.onWireLost(() => this.client.shutdown());
 	}
 
-	/** Whether a request of the conversation is open. */
-	private hasOpenRequest(conversationId: string): boolean {
+	/** Whether a request of the conversation is open here (#3427: nothing is removed while one is). */
+	hasOpenRequest(conversationId: string): boolean {
 		for (const request of this.requests.values()) {
 			if (request.conversationId === conversationId && !request.closed) return true;
 		}
@@ -456,6 +466,8 @@ export class TurnRunner {
 		if (opener.length > 0) parts.push({ kind: "opener", entries: opener });
 		const block = this.blockFor(request);
 		if (systemBlockHash(block) !== session.blockHash) parts.push({ kind: "context_change", block });
+		request.leftLine ??= this.takeLeftLine?.(request.conversationId) ?? "";
+		if (request.leftLine !== "") parts.push({ kind: "notice", text: request.leftLine });
 		parts.push(reason);
 		const delta = Array.isArray(brief.delta) ? brief.delta : [];
 		if (delta.length === 0) parts.push({ kind: "notice", text: NO_NEW_MESSAGES_NOTICE });

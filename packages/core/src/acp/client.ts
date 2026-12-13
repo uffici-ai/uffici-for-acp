@@ -751,11 +751,21 @@ export class AcpClient {
 		return result;
 	}
 
-	/** `whileStopped` work: every owed session's removal, the adapter stopped. */
+	/**
+	 * `whileStopped` work: every owed session's removal, the adapter stopped. A removal
+	 * that took the whole store (#3427) settles every owed session and every entry: no
+	 * session of the instance exists any more, so each conversation's next one opens
+	 * fresh — never a resume that fails and owes a removal of the NEW store.
+	 */
 	private async removeOwed(removed: string[]): Promise<void> {
 		for (const sessionId of this.store.owed()) {
 			try {
-				await this.pkg.removeSession(sessionId);
+				const scope = await this.pkg.removeSession(sessionId, this.instance());
+				if (scope === "store") {
+					removed.push(...this.store.owed());
+					this.wholeStoreRemoved = true;
+					return;
+				}
 				removed.push(sessionId);
 			} catch {
 				this.counts.add("sessionRemovalsOwed");
@@ -763,10 +773,22 @@ export class AcpClient {
 		}
 	}
 
+	/** Set by a removal that took the whole store, until the restart settles it. */
+	private wholeStoreRemoved = false;
+
 	private settleRemovals(result: StartResult, removed: readonly string[]): void {
+		const whole = this.wholeStoreRemoved;
+		this.wholeStoreRemoved = false;
 		if (!result.started) {
 			if (removed.length > 0) this.counts.add("sessionRemovalsOwed", removed.length);
 			return;
+		}
+		if (whole) {
+			try {
+				this.store.forgetSessions();
+			} catch {
+				this.counts.add("sessionRemovalsOwed");
+			}
 		}
 		for (const sessionId of removed) {
 			try {
@@ -1194,19 +1216,34 @@ export class AcpClient {
 		}
 	}
 
-	/** A `release` with no open request (requirement 24). */
-	async releaseConversation(conversationId: string): Promise<void> {
+	/** Closes the conversation's open session and keeps its entry: a trashed conversation (#3427). */
+	async closeConversation(conversationId: string): Promise<void> {
+		const session = this.open.get(conversationId);
+		if (session !== undefined) await this.closeSession(session);
+	}
+
+	/**
+	 * Closes the conversation's open session and owes its removal without running it (#3427):
+	 * the caller's one {@link requestRemoval} runs every owed removal in a single restart.
+	 * Answers whether a removal is owed.
+	 */
+	async oweConversationRemoval(conversationId: string): Promise<boolean> {
 		const session = this.open.get(conversationId);
 		if (session !== undefined) await this.closeSession(session);
 		const entry = this.store.get(conversationId);
-		if (entry === undefined) return;
+		if (entry === undefined) return false;
 		try {
 			this.owe(entry.sessionId, conversationId);
 		} catch {
 			this.counts.add("sessionRemovalsOwed");
-			return;
+			return false;
 		}
-		await this.requestRemoval();
+		return true;
+	}
+
+	/** A `release` with no open request (requirement 24). */
+	async releaseConversation(conversationId: string): Promise<void> {
+		if (await this.oweConversationRemoval(conversationId)) await this.requestRemoval();
 	}
 
 	// ─── Prompts and turns ──────────────────────────────────────────────────

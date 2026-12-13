@@ -48,6 +48,17 @@ it in with. Uffici never reads, holds or passes that sign-in.
   settings, repositories or credentials is never sent or received.
 - Questions: when the instance asks the person something, the agent posts the
   question with its choices and ends its turn; the person's answer starts the next.
+- Clean-up: at start and every six hours the plugin asks Uffici, through the
+  companion, which of its conversations were deleted for good or no longer have the
+  agent. For each, it closes the session, removes the instance's session history and
+  then — through the companion, which asks Uffici again itself — the conversation's
+  working folder. A conversation in the Trash keeps both. Removing the history of one
+  conversation removes the instance's whole session history, so its other
+  conversations start a new session the next time they are answered, from their
+  history in Uffici. Every working folder on the machine is checked too, held or not.
+  `uffici doctor` reports the sessions held, the folders with no session whose
+  conversations Uffici has not recognized for 30 days (as of the last pass), the
+  sessions held for such conversations, and the last pass.
 
 Not yet:
 
@@ -57,8 +68,9 @@ Not yet:
   a person before a command runs, and a command that needs more than its confinement is
   refused. The plugin's side of asking is built and waits to be offered; what it will
   and will not do is in [Approvals](#approvals).
-- **Removing a deleted conversation's local session.** Its session and working folder
-  stay on the machine, in the companion's folder, until a person deletes them.
+- **Removing local sessions when the agent moves or the companion goes.** Moving the
+  agent to another organization, or removing the companion, leaves its sessions and
+  working folders on the machine until a person deletes them.
 - **Signing in through `uffici sign-in`.** Setup does not ask you to sign in yet, and
   `uffici sign-in` does not do it: sign the instance in with Codex's own command, as
   [Sign the instance in](#sign-the-instance-in) shows.
