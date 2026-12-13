@@ -12,7 +12,6 @@ export const DRIFT_KINDS = [
 	"instruction_file",
 	"history_file",
 	"os_home_entry",
-	"folder_reserved",
 	"mode",
 	"permission_request",
 	"context_window",
@@ -24,11 +23,16 @@ export const DRIFT_KINDS = [
 ] as const;
 export type DriftKind = (typeof DRIFT_KINDS)[number];
 
-/** The kinds raised while the adapter runs, appended to `drift.json`. */
+/**
+ * The kinds raised while the adapter runs, appended to `drift.json`. A reserved name
+ * removed from a conversation's folder is NOT one (#3636): on Linux the pinned Codex's
+ * bubblewrap leaves its synthetic mount targets there, and an agent's own command may make
+ * one (`git init`) — the removal is the control working, counted per turn, never drift.
+ * An older `drift.json` naming `folder_reserved` reads as none, since only these kinds are read.
+ */
 export const RUNNING_DRIFT_KINDS: readonly DriftKind[] = [
 	"mode",
 	"permission_request",
-	"folder_reserved",
 	"context_window",
 ];
 
@@ -53,26 +57,38 @@ export const CONFIGURATION_NAMES: Readonly<Record<string, DriftKind>> = {
 
 /**
  * Names Codex writes in its home itself (#3290's row `home-writes`, and the sign-in
- * file): never opened, hashed, moved or removed by the drift check.
+ * file): never opened, hashed, moved or removed by the drift check. #3515 added what a
+ * SIGNED-IN Codex 0.172.0 leaves after its first real turns — the sign-in's lock, the
+ * model list's cache, its log and cache folders, the shell snapshots and its version
+ * record — seen on the first real install and named in the pinned program. #3519 added
+ * the sign-in file's own lock, seen beside `auth.json` on the same machine.
  */
 export const HOME_OWN_NAMES: readonly string[] = [
 	"auth.json",
+	"auth.json.lock",
+	"auth.lock",
+	".login.lock",
 	".sandbox_migration",
 	".sqlite-maintenance.lock",
 	"archived_sessions",
+	"cache",
 	"goals_1.sqlite",
 	"installation_id",
+	"log",
 	"logs_2.sqlite",
 	"mcp-oauth-locks",
 	"memories_1.sqlite",
+	"models_cache.json",
 	"queue_1.sqlite",
 	"session_index.jsonl",
 	"session_index.jsonl.lock",
 	"sessions",
+	"shell_snapshots",
 	"state_5.sqlite",
 	"thread-writer-locks",
 	"thread_history_1.sqlite",
 	"tmp",
+	"version.json",
 ];
 
 /** The file the package writes in the Codex home. */

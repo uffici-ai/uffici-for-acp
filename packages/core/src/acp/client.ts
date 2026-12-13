@@ -8,9 +8,13 @@
  * v1 schema of the protocol library's 2.12.0 line (`stable.ts`, held by a test).
  */
 
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { ActivityTracker } from "../activity.ts";
 import {
 	type AcpValue,
+	type CatalogModel,
 	type ClassifiedPermission,
 	type ConversationRef,
 	type FailureKind,
@@ -19,6 +23,7 @@ import {
 	type Instance,
 	InstanceNotReady,
 	type MachineFacts,
+	type MappedQuestion,
 	type NotReadyReason,
 	PERMISSION_KINDS,
 	type PermissionRequest,
@@ -131,9 +136,18 @@ function faultEnd(thrown: unknown, cause: DriftCause): TurnEnd {
 	return new TurnEnd("drift", { reason: "drift", cause });
 }
 
+/** What separates two of a turn's agent messages in its text (#3538). */
+export const MESSAGE_BREAK = "\n\n";
+
 /** What one prompt was doing when it returned. */
 export interface TurnCapture {
 	readonly chunks: string[];
+	/** The `messageId` the last text chunk carried, when the harness names messages. */
+	messageId?: string;
+	/** Where that message's chunks and parts begin, for a resent stream to replace them. */
+	messageStart?: { readonly chunks: number; readonly parts: number };
+	/** The harness said the stream is retried: the current message's chunks are resent. */
+	resending?: boolean;
 	readonly parts: AcpValue[];
 	/** The root session's `session_info_update`s of the prompt, unread (#3258 requirement 16). */
 	readonly infoUpdates: AcpValue[];
@@ -144,6 +158,8 @@ export interface TurnCapture {
 	ended?: { readonly row: RowId; readonly kind?: EndedKind };
 	/** `end_turn` with `relay`: no sentence, one follow-up prompt. */
 	relay?: string;
+	/** The harness asked the person this: the turn ends with the card (#3262). */
+	question?: MappedQuestion;
 	/** An `allow_once` was sent in this turn (Y4). */
 	approved: boolean;
 	/** A request under `never` reached the package's path: a standing drift fault. */
@@ -178,6 +194,8 @@ export class AcpSession implements HarnessSession {
 	tools: { readonly server: ToolServer; readonly served: ServedTools } | undefined;
 	/** The list was read at the open: the first prompt after it reads it again for nothing. */
 	toolsFresh = false;
+	/** The package's `stopTurn` asked for the session's close once its prompt ends (#3388). */
+	closeAfterTurn = false;
 
 	constructor(
 		private readonly client: AcpClient,
@@ -198,11 +216,8 @@ export class AcpSession implements HarnessSession {
 	}
 }
 
-/** A question handler (#3262): answers an elicitation, or `undefined` to leave it. */
-export type QuestionHandler = (
-	session: HarnessSession,
-	elicitation: AcpValue,
-) => Promise<AcpValue | undefined>;
+/** A question handler (#3262): the package's reading of a form, or `undefined` when it is no question. */
+export type QuestionHandler = (elicitation: AcpValue) => MappedQuestion | undefined;
 
 export interface AcpClientOptions {
 	readonly pkg: HarnessPackage;
@@ -210,7 +225,8 @@ export interface AcpClientOptions {
 	/** What the core read from the plugin's own environment for the agent. */
 	readonly env: Readonly<Record<string, string>>;
 	readonly clock: Clock;
-	readonly log: Pick<LogShipper, "info" | "warn" | "error" | "debug">;
+	readonly log: Pick<LogShipper, "info" | "warn" | "error" | "debug"> &
+		Partial<Pick<LogShipper, "harness">>;
 	readonly store: SessionStore;
 	/** The wire's side of readiness: `ready()` and `reportStatus`. */
 	readonly wire: Pick<ReadinessWire, "ready" | "reportStatus">;
@@ -228,7 +244,17 @@ export interface AcpClientOptions {
 		readonly wire: ToolWire;
 		readonly ledger: OpenRequests;
 	};
+	/**
+	 * Hears the adapter's model catalog (#3605) each time the package folds one from a
+	 * session answer — every open's, and the catalog probe's.
+	 */
+	readonly onCatalog?: (models: readonly CatalogModel[]) => void;
 }
+
+/** The folder, inside the data directory, the catalog probe's session is opened in (#3605). */
+export const CATALOG_PROBE_FOLDER = "catalog-probe";
+/** How long the catalog probe waits for each of its two answers. */
+export const CATALOG_PROBE_TIMEOUT_MS = 30_000;
 
 function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -238,6 +264,8 @@ export class AcpClient {
 	private readonly pkg: HarnessPackage;
 	private readonly clock: Clock;
 	private readonly log: AcpClientOptions["log"];
+	/** The drift kinds the last start's check read; `undefined` before any start. */
+	private startDrift: readonly string[] | undefined;
 	private readonly store: SessionStore;
 	private readonly settings: SettingsHolder;
 	private readonly maxOpenSessions: number;
@@ -296,14 +324,22 @@ export class AcpClient {
 
 	// ─── Boot and shutdown ──────────────────────────────────────────────────
 
-	/** At start, after the hello: the owed removals, then the start checks; `ready` only when they pass. */
+	/** At start, after the hello: an owed instance clear, the owed removals, then the start checks; `ready` only when they pass. */
 	async boot(): Promise<StartResult> {
 		this.armTimers();
 		const removed: string[] = [];
 		const owed = this.store.owed().length > 0;
+		const clear = this.instanceClear !== undefined;
 		const result = await this.restartAdapter({
 			boundMs: this.pkg.turnLimitMs(),
-			...(owed ? { whileStopped: () => this.removeOwed(removed) } : {}),
+			...(owed || clear
+				? {
+						whileStopped: async () => {
+							await this.runInstanceClear();
+							if (this.store.owed().length > 0) await this.removeOwed(removed);
+						},
+					}
+				: {}),
 		});
 		this.settleRemovals(result, removed);
 		return result;
@@ -351,6 +387,11 @@ export class AcpClient {
 
 	/** The `counts` line: counts outside any request, only when one is non-zero. */
 	flushCounts(): void {
+		try {
+			this.options.permissionPolicy?.flushCounts?.();
+		} catch {
+			// A policy's line is never the reason the core's is lost.
+		}
 		if (this.counts.empty) return;
 		this.log.info("counts", { event: "counts", ...this.counts.attrs() });
 		this.counts.clear();
@@ -407,19 +448,41 @@ export class AcpClient {
 				this.readiness.notStarted();
 				return { started: false };
 			}
-			if (mode === "restart") this.readiness.report(result.reason, result.cause, true);
+			if (mode === "restart")
+				this.readiness.report(result.reason, result.cause, true, result.detail);
 			return { started: false, reason: result.reason };
 		});
 	}
 
 	private everReady = false;
 
+	/**
+	 * The instance's drift for a hello (#3421 requirement 7): what the last start's check read,
+	 * with what the package has found since (a kind raised while running, kept on disk) —
+	 * `undefined` before any start, so a hello never reports a home not yet laid out.
+	 */
+	async instanceDrift(): Promise<readonly string[] | undefined> {
+		if (this.startDrift === undefined) return undefined;
+		let since: readonly string[] = [];
+		try {
+			since = await this.pkg.detectDrift(this.instance());
+		} catch {
+			// The start's reading still stands.
+		}
+		return [...new Set([...this.startDrift, ...since])].sort();
+	}
+
 	private async startChecks(): Promise<CheckResult> {
+		// 🔴 #3427: never a start while the instance still holds another organization's
+		// sessions and sign-in: the clear is retried at the next stop.
+		if (this.instanceClear !== undefined) return { ok: false, reason: "drift" };
 		const instance = this.instance();
 		const layout = await runCheck(() => this.pkg.layoutHome(instance), "home");
 		if (!layout.ok) return layout;
 		const drift = await runCheck(() => this.pkg.detectDrift(instance), "home");
 		if (!drift.ok) return drift;
+		// #3421 requirement 7: what the drift check read at this start, for every later hello.
+		this.startDrift = drift.value;
 		const signIn = await runCheck(() => this.pkg.signInState(instance), "home");
 		if (!signIn.ok) return signIn;
 		if (signIn.value === "not_signed_in") return { ok: false, reason: "sign_in_required" };
@@ -427,11 +490,18 @@ export class AcpClient {
 		try {
 			command = await this.pkg.start(instance, this.options.env, this.settings.current());
 		} catch (thrown) {
-			if (thrown instanceof InstanceNotReady) return { ok: false, reason: thrown.reason };
+			if (thrown instanceof InstanceNotReady) {
+				return {
+					ok: false,
+					reason: thrown.reason,
+					...(thrown.detail === undefined ? {} : { detail: thrown.detail }),
+				};
+			}
 			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "start" });
 			return { ok: false };
 		}
-		if (!(await this.spawn(command))) return { ok: false };
+		const spawned = await this.spawn(command);
+		if (spawned !== true) return spawned;
 		const sandbox = await runCheck(() => this.pkg.sandboxCheck(instance), "home");
 		if (!sandbox.ok || sandbox.value !== "ok") {
 			await this.killUnready();
@@ -452,19 +522,24 @@ export class AcpClient {
 		return { ...this.options.instance, machine: this.options.machine?.() ?? {} };
 	}
 
-	private async spawn(command: Awaited<ReturnType<HarnessPackage["start"]>>): Promise<boolean> {
+	/** The process and its `initialize`: `true`, or the failed start. */
+	private async spawn(
+		command: Awaited<ReturnType<HarnessPackage["start"]>>,
+	): Promise<true | CheckResult> {
 		let proc: AgentProcess;
 		try {
-			proc = await AgentProcess.spawn(command);
+			// #3421: the adapter's stderr, line by line, to the shipper's `harness` source only.
+			const harness = this.log.harness?.bind(this.log);
+			proc = await AgentProcess.spawn(command, harness);
 		} catch {
 			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "spawn" });
-			return false;
+			return { ok: false };
 		}
 		const stdin = proc.child.stdin;
 		const stdout = proc.child.stdout;
 		if (stdin === null || stdout === null) {
 			await proc.stop(this.clock, false);
-			return false;
+			return { ok: false };
 		}
 		const conn = new JsonRpcConnection(stdout, stdin, {
 			request: (method, params) => this.incomingRequest(method, params),
@@ -481,6 +556,7 @@ export class AcpClient {
 				this.log.warn("acp.agent_exited", { event: "acp.agent_exited" });
 			}
 		});
+		let agentInfo: Record<string, unknown> = {};
 		try {
 			const answer = await conn.request("initialize", {
 				protocolVersion: ACP_PROTOCOL_VERSION,
@@ -489,16 +565,35 @@ export class AcpClient {
 			});
 			const capabilities = isObject(answer) ? answer.agentCapabilities : undefined;
 			this.agentCapabilities = isObject(capabilities) ? capabilities : {};
+			agentInfo = isObject(answer) && isObject(answer.agentInfo) ? answer.agentInfo : {};
 		} catch {
 			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "initialize" });
 			await this.killUnready();
-			return false;
+			return { ok: false };
+		}
+		// #3261 requirement 18: the package judges the adapter that actually answered.
+		try {
+			this.pkg.adapterStarted?.({
+				...(typeof agentInfo.name === "string" ? { name: agentInfo.name } : {}),
+				...(typeof agentInfo.version === "string" ? { version: agentInfo.version } : {}),
+			});
+		} catch (thrown) {
+			await this.killUnready();
+			if (thrown instanceof InstanceNotReady) {
+				return {
+					ok: false,
+					reason: thrown.reason,
+					...(thrown.detail === undefined ? {} : { detail: thrown.detail }),
+				};
+			}
+			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "adapter" });
+			return { ok: false };
 		}
 		// Requirement 6: every open passes the instructions; an agent that cannot take them serves none.
 		if (!isObject(this.sessionCapabilities().systemPrompt)) {
 			this.log.warn("acp.start_failed", { event: "acp.start_failed", stage: "system_prompt" });
 			await this.killUnready();
-			return false;
+			return { ok: false };
 		}
 		return true;
 	}
@@ -720,11 +815,21 @@ export class AcpClient {
 		return result;
 	}
 
-	/** `whileStopped` work: every owed session's removal, the adapter stopped. */
+	/**
+	 * `whileStopped` work: every owed session's removal, the adapter stopped. A removal
+	 * that took the whole store (#3427) settles every owed session and every entry: no
+	 * session of the instance exists any more, so each conversation's next one opens
+	 * fresh — never a resume that fails and owes a removal of the NEW store.
+	 */
 	private async removeOwed(removed: string[]): Promise<void> {
 		for (const sessionId of this.store.owed()) {
 			try {
-				await this.pkg.removeSession(sessionId);
+				const scope = await this.pkg.removeSession(sessionId, this.instance());
+				if (scope === "store") {
+					removed.push(...this.store.owed());
+					this.wholeStoreRemoved = true;
+					return;
+				}
 				removed.push(sessionId);
 			} catch {
 				this.counts.add("sessionRemovalsOwed");
@@ -732,10 +837,69 @@ export class AcpClient {
 		}
 	}
 
+	// ─── The organization change (#3427 requirements 13, 14) ────────────────
+
+	/** The instance clear owed after the agent moved organization, and who hears it done. */
+	private instanceClear: { readonly onCleared: (sessions: number) => void } | undefined;
+
+	/** Whether an instance clear is owed: no brief is answered and no adapter started meanwhile. */
+	get instanceClearOwed(): boolean {
+		return this.instanceClear !== undefined;
+	}
+
+	/**
+	 * Owes the instance's clear: every harness session it keeps and its sign-in. It runs
+	 * only while the adapter is stopped — at the boot's stop, or {@link clearInstanceNow}'s
+	 * — and `onCleared` hears the count of sessions forgotten once it succeeded.
+	 */
+	oweInstanceClear(onCleared: (sessions: number) => void): void {
+		this.instanceClear = { onCleared };
+	}
+
+	/** Runs an owed clear now, in one restart's stopped window (the only place it runs). */
+	clearInstanceNow(): Promise<StartResult> {
+		return this.restartAdapter({
+			boundMs: this.pkg.turnLimitMs(),
+			whileStopped: () => this.runInstanceClear(),
+		});
+	}
+
+	/** The clear itself, a `whileStopped` callback; a failure keeps it owed and never throws. */
+	private async runInstanceClear(): Promise<void> {
+		const owed = this.instanceClear;
+		if (owed === undefined) return;
+		try {
+			await this.pkg.clearInstance(this.instance());
+		} catch (thrown) {
+			this.log.warn("reconcile.instance_clear_failed", {
+				event: "reconcile.instance_clear_failed",
+				errorName: thrown instanceof Error ? thrown.name : "unknown",
+			});
+			return;
+		}
+		const sessions = this.store.all().length;
+		this.store.forgetSessions();
+		for (const sessionId of this.store.owed()) this.store.removed(sessionId);
+		this.instanceClear = undefined;
+		owed.onCleared(sessions);
+	}
+
+	/** Set by a removal that took the whole store, until the restart settles it. */
+	private wholeStoreRemoved = false;
+
 	private settleRemovals(result: StartResult, removed: readonly string[]): void {
+		const whole = this.wholeStoreRemoved;
+		this.wholeStoreRemoved = false;
 		if (!result.started) {
 			if (removed.length > 0) this.counts.add("sessionRemovalsOwed", removed.length);
 			return;
+		}
+		if (whole) {
+			try {
+				this.store.forgetSessions();
+			} catch {
+				this.counts.add("sessionRemovalsOwed");
+			}
 		}
 		for (const sessionId of removed) {
 			try {
@@ -748,7 +912,13 @@ export class AcpClient {
 
 	private async recheck(): Promise<CheckResult> {
 		if (!this.adapterRunning && !this.restarting) {
-			const result = await this.restartAdapter({ boundMs: this.pkg.turnLimitMs() });
+			const result = await this.restartAdapter({
+				boundMs: this.pkg.turnLimitMs(),
+				// #3427: an instance clear that failed is tried again in the same stop.
+				...(this.instanceClear === undefined
+					? {}
+					: { whileStopped: () => this.runInstanceClear() }),
+			});
 			return result.started
 				? { ok: true }
 				: result.reason === undefined
@@ -900,6 +1070,23 @@ export class AcpClient {
 		return { session, state: "fresh" };
 	}
 
+	/**
+	 * The package's confinement check before every session new, load and resume (#3261
+	 * requirement 7): a prerequisite lost after the start refuses the open, so the person
+	 * gets the sentence, and no setting or variable skips it.
+	 */
+	private async confinedOrEnd(): Promise<void> {
+		let verdict: Awaited<ReturnType<HarnessPackage["sandboxCheck"]>>;
+		try {
+			verdict = await this.pkg.sandboxCheck(this.instance());
+		} catch (thrown) {
+			throw faultEnd(thrown, "home");
+		}
+		if (verdict !== "ok") {
+			throw new TurnEnd("confinement_unavailable", { reason: "confinement_unavailable" });
+		}
+	}
+
 	/** At most `maxOpenSessions` open: the longest idle is closed; none idle is "too many sessions". */
 	private async ensureCapacity(): Promise<void> {
 		if (this.open.size < this.maxOpenSessions) return;
@@ -911,8 +1098,9 @@ export class AcpClient {
 	}
 
 	/**
-	 * The ONE place a session is opened: `prepareFolder` first, then the open with the
-	 * instructions, then `confirmMode`, then `alignSession` (requirements 6, 20, 21, 32).
+	 * The ONE place a session is opened: the confinement check, `prepareFolder`, then the
+	 * open with the instructions, then `confirmMode`, then `alignSession` (requirements 6,
+	 * 20, 21, 32).
 	 */
 	private async openGuarded(
 		how: "new" | "resume" | "load",
@@ -921,6 +1109,7 @@ export class AcpClient {
 		stats: TurnStats,
 		sessionId?: string,
 	): Promise<AcpSession> {
+		await this.confinedOrEnd();
 		await this.prepare(conversation.folder, stats);
 		const conn = this.conn;
 		if (conn === undefined) throw new TurnEnd("agent_exited");
@@ -975,6 +1164,7 @@ export class AcpClient {
 			throw error;
 		}
 		stats.opens += 1;
+		this.noteCatalog(answer);
 		const record = isObject(answer) ? answer : {};
 		const id = how === "new" ? record.sessionId : sessionId;
 		if (typeof id !== "string" || id === "") {
@@ -1046,9 +1236,104 @@ export class AcpClient {
 	/** `checkBeforePrompt` (requirement 31): a throw is drift. */
 	async checkBeforePrompt(): Promise<boolean> {
 		try {
-			return (await this.pkg.checkBeforePrompt(this.instance())).restart === true;
+			const check = await this.pkg.checkBeforePrompt(this.instance());
+			// #3431 requirement 12: the key, the saved index and the reason — never the path.
+			for (const entry of check.changed ?? []) {
+				this.log.warn("acp.settings_entry_changed", {
+					event: "acp.settings_entry_changed",
+					key: entry.key,
+					index: entry.index,
+					reason: entry.reason,
+				});
+			}
+			return check.restart === true;
 		} catch (thrown) {
 			throw faultEnd(thrown, "home");
+		}
+	}
+
+	/** Hands a session answer to the package's catalog fold; a fold that throws reports nothing. */
+	private noteCatalog(answer: unknown): void {
+		const fold = this.pkg.modelCatalog;
+		if (fold === undefined) return;
+		let models: readonly CatalogModel[] | undefined;
+		try {
+			models = fold(answer);
+		} catch {
+			models = undefined;
+		}
+		if (models !== undefined && models.length > 0) this.options.onCatalog?.(models);
+	}
+
+	/** `work`, or `undefined` once {@link CATALOG_PROBE_TIMEOUT_MS} passed first. */
+	private async bounded<T>(work: Promise<T>): Promise<T | undefined> {
+		let timer: unknown;
+		const timeout = new Promise<undefined>((resolve) => {
+			timer = this.clock.setTimeout(() => resolve(undefined), CATALOG_PROBE_TIMEOUT_MS);
+		});
+		try {
+			return await Promise.race([work, timeout]);
+		} finally {
+			this.clock.clearTimeout(timer);
+		}
+	}
+
+	/**
+	 * Reads the adapter's model catalog with no prompt and no model call (#3605): opens a
+	 * session in the data directory's own probe folder, hands its answer to the package's
+	 * fold, then deletes the session where the adapter can (it leaves no conversation
+	 * behind) and otherwise closes it. Never through the conversation sessions' map, never
+	 * with Uffici's tools. A package with no fold, an adapter not running, or an answer that
+	 * fails or never comes reads nothing; nothing here is ever a reason to stop the plugin.
+	 */
+	async probeCatalog(): Promise<void> {
+		if (this.pkg.modelCatalog === undefined || !this.adapterRunning) return;
+		const conn = this.conn;
+		if (conn === undefined) return;
+		const folder = join(this.options.instance.dataDir, CATALOG_PROBE_FOLDER);
+		let answer: unknown;
+		try {
+			mkdirSync(folder, { recursive: true, mode: 0o700 });
+			// Behind the package's folder check, as every open is.
+			await this.pkg.prepareFolder(folder);
+			const opening = conn.request("session/new", { cwd: folder, mcpServers: [] });
+			answer = await this.bounded(opening);
+			if (answer === undefined) {
+				// Timed out, still pending: a session the adapter opens LATE is released the
+				// moment it answers, so a slow adapter leaves no conversation behind either.
+				opening.then(
+					(late) => this.releaseProbeSession(conn, late),
+					() => {},
+				);
+			}
+		} catch {
+			this.counts.add("catalogProbesFailed");
+			return;
+		}
+		if (answer === undefined) {
+			this.counts.add("catalogProbesFailed");
+			return;
+		}
+		this.noteCatalog(answer);
+		await this.releaseProbeSession(conn, answer);
+	}
+
+	/**
+	 * Deletes the probe's session where the adapter can, else closes it — on the connection it
+	 * was opened on, and only while that connection is the adapter's. Never throws.
+	 */
+	private async releaseProbeSession(conn: JsonRpcConnection, answer: unknown): Promise<void> {
+		const sessionId = isObject(answer) ? answer.sessionId : undefined;
+		if (typeof sessionId !== "string" || sessionId === "" || this.conn !== conn) return;
+		const capabilities = this.sessionCapabilities();
+		try {
+			if (isObject(capabilities.delete)) {
+				await this.bounded(conn.request("session/delete", { sessionId }));
+			} else if (isObject(capabilities.close)) {
+				await this.bounded(conn.request("session/close", { sessionId }));
+			}
+		} catch {
+			// The probe's session stays with the adapter; the catalog was read.
 		}
 	}
 
@@ -1077,19 +1362,34 @@ export class AcpClient {
 		}
 	}
 
-	/** A `release` with no open request (requirement 24). */
-	async releaseConversation(conversationId: string): Promise<void> {
+	/** Closes the conversation's open session and keeps its entry: a trashed conversation (#3427). */
+	async closeConversation(conversationId: string): Promise<void> {
+		const session = this.open.get(conversationId);
+		if (session !== undefined) await this.closeSession(session);
+	}
+
+	/**
+	 * Closes the conversation's open session and owes its removal without running it (#3427):
+	 * the caller's one {@link requestRemoval} runs every owed removal in a single restart.
+	 * Answers whether a removal is owed.
+	 */
+	async oweConversationRemoval(conversationId: string): Promise<boolean> {
 		const session = this.open.get(conversationId);
 		if (session !== undefined) await this.closeSession(session);
 		const entry = this.store.get(conversationId);
-		if (entry === undefined) return;
+		if (entry === undefined) return false;
 		try {
 			this.owe(entry.sessionId, conversationId);
 		} catch {
 			this.counts.add("sessionRemovalsOwed");
-			return;
+			return false;
 		}
-		await this.requestRemoval();
+		return true;
+	}
+
+	/** A `release` with no open request (requirement 24). */
+	async releaseConversation(conversationId: string): Promise<void> {
+		if (await this.oweConversationRemoval(conversationId)) await this.requestRemoval();
 	}
 
 	// ─── Prompts and turns ──────────────────────────────────────────────────
@@ -1150,6 +1450,10 @@ export class AcpClient {
 			return { exited: true };
 		} finally {
 			capture.inPrompt = false;
+			if (session.closeAfterTurn) {
+				session.closeAfterTurn = false;
+				void this.closeSession(session);
+			}
 			this.clock.clearTimeout(capture.killTimer);
 			session.lastUsed = this.clock.now();
 			session.firstPromptDone = true;
@@ -1170,12 +1474,20 @@ export class AcpClient {
 			if (pending.type === "permission") this.answerPermission(pending, null);
 			else pending.resolve({ action: "cancel" });
 		}
+		let stop: Awaited<ReturnType<HarnessPackage["stopTurn"]>>;
 		try {
-			await this.pkg.stopTurn(session);
+			stop = await this.pkg.stopTurn(session);
 		} catch {
 			this.log.warn("acp.stop_turn_failed", { event: "acp.stop_turn_failed" });
 		}
 		const capture = session.capture;
+		// #3388 requirement 5: a package whose harness lets a command outlive the cancel asks
+		// for the session's close. It waits for the prompt's own end; the next brief opens the
+		// session again, as after an idle close.
+		if (stop === "close") {
+			if (capture?.inPrompt === true) session.closeAfterTurn = true;
+			else await this.closeSession(session);
+		}
 		if (capture?.inPrompt === true && capture.killTimer === undefined) {
 			capture.killTimer = this.clock.setTimeout(() => {
 				if (capture.inPrompt) void this.stopUnanswered();
@@ -1245,11 +1557,37 @@ export class AcpClient {
 		}
 		if (kind === "session_info_update") {
 			capture.infoUpdates.push(update);
+			let retried = false;
+			try {
+				retried = this.pkg.restartsMessage?.(update) === true;
+			} catch {
+				retried = false;
+			}
+			if (retried) capture.resending = true;
 			return;
 		}
 		if (kind === "agent_message_chunk") {
 			const content = isObject(update.content) ? update.content : {};
 			if (content.type === "text" && typeof content.text === "string") {
+				// #3538: a new message (another `messageId`) starts a new paragraph, never glued
+				// to the end of the one before.
+				const messageId = typeof update.messageId === "string" ? update.messageId : undefined;
+				if (messageId !== undefined && messageId !== capture.messageId) {
+					// A capture's chunks are never cleared, so a message seen before means text before.
+					if (capture.messageId !== undefined) capture.chunks.push(MESSAGE_BREAK);
+					capture.messageId = messageId;
+					capture.messageStart = { chunks: capture.chunks.length, parts: capture.parts.length };
+				} else if (
+					messageId !== undefined &&
+					capture.resending === true &&
+					capture.messageStart !== undefined
+				) {
+					// #3388: a retried stream resends the message under the same `messageId`; the
+					// resent chunks replace the ones received before the cut, so each is posted once.
+					capture.chunks.length = capture.messageStart.chunks;
+					capture.parts.length = capture.messageStart.parts;
+				}
+				capture.resending = false;
 				capture.chunks.push(content.text);
 				capture.parts.push(update);
 				return;
@@ -1278,25 +1616,41 @@ export class AcpClient {
 		throw new RpcError(METHOD_NOT_FOUND, "method not found");
 	}
 
+	/**
+	 * A form the adapter asks the person to fill (#3262 requirements 11 and 13). A question
+	 * the package maps ends the turn with its card: `endTurn` sends `session/cancel` FIRST,
+	 * then answers this form `cancel` with every other pending request. One it does not map
+	 * is answered `cancel` and counted, and the turn goes on. 🔴 Never declined, never
+	 * answered empty, never held.
+	 */
 	private async elicitation(params: unknown): Promise<unknown> {
 		const record = isObject(params) ? params : {};
 		const session = this.bySessionId(record.sessionId);
 		const handler = this.options.questionHandler;
-		if (handler === undefined || session === undefined || record.mode === "url") {
+		const capture = session?.capture;
+		if (
+			handler === undefined ||
+			session === undefined ||
+			record.mode === "url" ||
+			capture?.inPrompt !== true ||
+			capture.ended !== undefined ||
+			capture.relay !== undefined ||
+			capture.cancelledByWire
+		) {
+			return { action: "cancel" };
+		}
+		const question = handler(params as AcpValue);
+		if (question === undefined) {
+			capture.stats.counters.add("elicitations.unmapped");
 			return { action: "cancel" };
 		}
 		const id = this.nextPendingId++;
 		return new Promise((resolve) => {
 			session.pending.set(id, { type: "elicitation", resolve });
-			handler(session, params).then(
-				(answer) => {
-					if (!session.pending.delete(id)) return;
-					resolve(answer ?? { action: "cancel" });
-				},
-				() => {
-					if (session.pending.delete(id)) resolve({ action: "cancel" });
-				},
-			);
+			capture.question = question;
+			capture.ended = { row: "question_sent" };
+			capture.stats.counters.add("questions");
+			void this.endTurn(session);
 		});
 	}
 
@@ -1348,7 +1702,9 @@ export class AcpClient {
 	): Promise<void> {
 		let classified: ClassifiedPermission;
 		try {
-			classified = this.pkg.classifyPermissionRequest(pending.request);
+			classified = this.pkg.classifyPermissionRequest(pending.request, {
+				folder: session.conversation.folder,
+			});
 			if (!PERMISSION_KINDS.includes(classified.kind)) classified = { kind: "other" };
 		} catch {
 			classified = { kind: "other" };

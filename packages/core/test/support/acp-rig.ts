@@ -236,6 +236,11 @@ export interface AcpRigOptions {
 	readonly transport?: ToolTransport;
 	/** The stand-in's answer to an op other than `files.folder`; the rig's default otherwise. */
 	readonly payloadFor?: (op: string, payload: unknown) => Record<string, unknown> | undefined;
+	/** The stand-in's error answer to an op, when it gives one. */
+	readonly errorFor?: (
+		op: string,
+		payload: unknown,
+	) => { readonly class: string; readonly instruction: string } | undefined;
 }
 
 export class AcpRig {
@@ -285,6 +290,7 @@ export class AcpRig {
 			openers: (requestId) => openers.get(requestId) ?? [],
 			pkg,
 			...(options.features === undefined ? {} : { features: options.features }),
+			...(options.errorFor === undefined ? {} : { errorFor: options.errorFor }),
 			payloadFor: (op, payload) => {
 				if (op !== "files.folder") return options.payloadFor?.(op, payload);
 				const requestId = String((payload as { requestId?: unknown }).requestId);

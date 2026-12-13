@@ -156,6 +156,16 @@ export class SessionStore {
 		});
 	}
 
+	/**
+	 * Every session of the instance is gone (a whole-store removal, #3427): every entry is
+	 * dropped, so each conversation's next session opens fresh.
+	 */
+	forgetSessions(): void {
+		this.commit((map) => {
+			map.sessions = {};
+		});
+	}
+
 	/** The removal of `sessionId` succeeded. */
 	removed(sessionId: string): void {
 		this.commit((map) => {

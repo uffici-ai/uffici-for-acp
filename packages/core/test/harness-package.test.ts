@@ -31,6 +31,18 @@ const startSettingsRefuseNull: null extends Parameters<HarnessPackage["start"]>[
 // biome-ignore lint/complexity/noBannedTypes: the empty object is what an optional member would admit.
 const turnLimitMsIsRequired: {} extends Pick<HarnessPackage, "turnLimitMs"> ? false : true = true;
 
+/** The optional members: a package may leave each out, and the test package does. */
+const OPTIONAL_MEMBERS: readonly string[] = [
+	"logLineFilter",
+	"modelCatalog",
+	"restartsMessage",
+	"adapterStarted",
+];
+// biome-ignore lint/complexity/noBannedTypes: the empty object is what an optional member would admit.
+const newMembersAreOptional: {} extends Pick<HarnessPackage, "restartsMessage" | "adapterStarted">
+	? true
+	: false = true;
+
 describe("HarnessPackage", () => {
 	it("lists every member once, in the requirement's order", () => {
 		expect([
@@ -38,7 +50,8 @@ describe("HarnessPackage", () => {
 			sessionExistsIsNotAMember,
 			startSettingsRefuseNull,
 			turnLimitMsIsRequired,
-		]).toEqual([true, true, true, true]);
+			newMembersAreOptional,
+		]).toEqual([true, true, true, true, true]);
 		expect(new Set(PACKAGE_MEMBERS).size).toBe(PACKAGE_MEMBERS.length);
 		for (const member of [
 			"reservedFolderNames",
@@ -55,7 +68,8 @@ describe("HarnessPackage", () => {
 		}
 		expect(PACKAGE_MEMBERS).not.toContain("sessionExists");
 		expect(Object.keys(testPackage()).sort()).toEqual(
-			PACKAGE_MEMBERS.filter((m) => m !== "logLineFilter").sort(),
+			// The optional members a package may leave out.
+			PACKAGE_MEMBERS.filter((m) => !OPTIONAL_MEMBERS.includes(m)).sort(),
 		);
 	});
 

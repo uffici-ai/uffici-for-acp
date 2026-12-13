@@ -6,7 +6,10 @@
  * never used twice across them.
  */
 
-import type { Instance } from "../harness-package.ts";
+import { approvalsLine } from "../approvals/gate.ts";
+import type { Instance, SettingDeclaration } from "../harness-package.ts";
+import { reconcileDoctorLines } from "./reconcile-lines.ts";
+import { harnessSettingsLine } from "./settings-line.ts";
 
 /** One check and the line it prints. */
 export interface DoctorLine {
@@ -18,8 +21,13 @@ export interface DoctorLine {
 /** The shape of a line's id. */
 export const DOCTOR_LINE_ID = /^[a-z][a-z0-9_]{0,31}$/;
 
-/** The core's own lines, in the order they print. */
-export const CORE_DOCTOR_LINES: readonly DoctorLine[] = [];
+/** The core's own lines for a package's settings declaration, in the order they print. */
+export function coreDoctorLines(declaration: readonly SettingDeclaration[]): readonly DoctorLine[] {
+	return [harnessSettingsLine(declaration), approvalsLine(declaration), ...reconcileDoctorLines()];
+}
+
+/** The core's own lines, in the order they print (against an empty declaration). */
+export const CORE_DOCTOR_LINES: readonly DoctorLine[] = coreDoctorLines([]);
 
 /** Every malformed id, and every id that appears more than once across `lists`. */
 export function doctorLineProblems(lists: readonly (readonly DoctorLine[])[]): string[] {

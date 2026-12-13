@@ -19,7 +19,7 @@
 	"preflight": {
 		"command": ["node", "${pluginDir}/preflight.js"],
 		"failures": {
-			"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, the preparation script in the setup guide does both, as root), then run setup again.",
+			"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, prepare-linux-sandbox.sh, in this plugin's release archive, does both when run as root), then run setup again.",
 			"24": "This machine has a managed policy for the coding agent this Uffici agent uses, which overrides the settings it needs. It cannot run here."
 		}
 	},
@@ -33,7 +33,7 @@
 		{
 			"command": ["node", "${pluginDir}/sandbox-check.js", "${instanceHome}", "${dataDir}"],
 			"failures": {
-				"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, the preparation script in the setup guide does both, as root), then run setup again.",
+				"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, prepare-linux-sandbox.sh, in this plugin's release archive, does both when run as root), then run setup again.",
 				"22": "The sandbox started but did not confine a command. This system is not supported."
 			}
 		}
@@ -56,8 +56,27 @@
 		"env": {},
 		"passEnv": ["USER", "LANG"]
 	},
+	"signIn": {
+		"command": ["node", "${pluginDir}/sign-in.js"],
+		"failures": {
+			"30": "Sign-in did not complete. Run uffici sign-in again and choose a way; a device code needs the account's security settings to allow device-code sign-in.",
+			"31": "This step is run by uffici sign-in, not by hand.",
+			"32": "A key or token can only be pasted in a terminal window: run uffici sign-in there."
+		}
+	},
+	"signInNotice": "SIGN-IN-NOTICE.txt",
+	"signInCommandHint": [
+		"env -i PATH=\"$PATH\" CODEX_HOME=\"${instanceHome}/codex-home\" HOME=\"${instanceHome}/os-home\" \"${pluginDir}/node_modules/.bin/codex\" -c cli_auth_credentials_store=file login",
+		"env -i PATH=\"$PATH\" CODEX_HOME=\"${instanceHome}/codex-home\" HOME=\"${instanceHome}/os-home\" \"${pluginDir}/node_modules/.bin/codex\" -c cli_auth_credentials_store=file login --device-auth",
+		"printenv OPENAI_API_KEY | env -i PATH=\"$PATH\" CODEX_HOME=\"${instanceHome}/codex-home\" HOME=\"${instanceHome}/os-home\" \"${pluginDir}/node_modules/.bin/codex\" -c cli_auth_credentials_store=file login --with-api-key",
+		"printenv CODEX_ACCESS_TOKEN | env -i PATH=\"$PATH\" CODEX_HOME=\"${instanceHome}/codex-home\" HOME=\"${instanceHome}/os-home\" \"${pluginDir}/node_modules/.bin/codex\" -c cli_auth_credentials_store=file login --with-access-token"
+	],
+	"doctor": {
+		"command": ["node", "${pluginDir}/doctor.js", "${instanceHome}", "${dataDir}"]
+	},
 	"notice": "NOTICE.txt",
 	"instanceHome": "instances/codex",
+	"denyRoots": ["~/.codex", "~/.claude"],
 	"settings": [
 		{
 			"key": "model",
@@ -122,7 +141,7 @@
 		{
 			"key": "approvals",
 			"type": "enum",
-			"values": ["never"],
+			"values": ["never", "ask"],
 			"default": "never",
 			"group": "advanced",
 			"restart": true

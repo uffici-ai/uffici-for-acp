@@ -3,6 +3,6 @@
 	"language": "en",
 	"useGitignore": true,
 	"dictionaries": ["node", "typescript", "softwareTerms", "companies", "misc", "filetypes"],
-	"words": ["biome", "doorbell", "sigstore", "uffici", "vitest"],
+	"words": ["biome", "bubblewrap", "bwrap", "doorbell", "seccomp", "sigstore", "uffici", "vitest"],
 	"ignorePaths": [".git", "node_modules", "dist", "coverage", "pnpm-lock.yaml"]
 }

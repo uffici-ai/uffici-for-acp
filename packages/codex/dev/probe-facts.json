@@ -1119,5 +1119,34 @@
 		"deadUrl": "the dead port refuses at once: the never turn calling the tool took about 100-200 ms; how many times Codex tries a refused port is not countable without privileges — against a listener that resets the connection it retries (1, then 3, then 6 over the same steps)",
 		"plantedEnabledFalse": "unprepared: the planted .codex/config.toml turns the server off (no discover, the model is offered no namespace); prepared before the open and the prompt: the call runs",
 		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in: the tool-seam phase (rows tool-seam and tool-call, experiment 6)"
+	},
+	"platforms": {
+		"linux": {
+			"allowedBackground": {
+				"plain": {
+					"afterTurn": false,
+					"afterCancel": false,
+					"afterAdapterExit": false,
+					"afterGroupKill": false
+				},
+				"detached": {
+					"afterTurn": false,
+					"afterCancel": false,
+					"afterAdapterExit": false,
+					"afterGroupKill": false
+				},
+				"source": "the first hosted real probe run, Ubuntu 24.04 amd64 (GitHub-hosted), 2026-12-13, mock seam, no sign-in: the same two allowed commands as the base; neither canary grew after the turn, session/cancel, the adapter's exit or a SIGKILL to its group (growth only is watched, so a loop that never wrote reads the same)"
+			},
+			"homeWritesUnder": ["skills/"],
+			"keyEffects": {
+				"skills.bundled.enabled": {
+					"verdict": "effect",
+					"check": "no-skills-to-model",
+					"seen": "on Linux the key still keeps every skill out of the model's instructions (row no-skills holds), but Codex writes its bundled system skills under skills/.system/ in the home regardless",
+					"source": "the first hosted real probe run, Ubuntu 24.04 amd64 (GitHub-hosted), 2026-12-13, mock seam, no sign-in, confinement required"
+				}
+			},
+			"source": "the first hosted real probe run, Ubuntu 24.04 amd64 (GitHub-hosted), 2026-12-13, mock seam, no sign-in, confinement required: allowedBackground — neither the nohup loop nor the setsid-detached one grew after the turn (on macOS the detached one outlives everything); skills — skills/ written, none listed"
+		}
 	}
 }

@@ -17,14 +17,16 @@ import {
 	DEFAULT_REASONING_EFFORT,
 	DEFAULT_SETTINGS,
 } from "../src/config.ts";
-import { classifyFailure, lastThreadStatus } from "../src/failures.ts";
+import { classifyFailure, lastThreadStatus, restartsMessage } from "../src/failures.ts";
 import { buildLimitsHint, LIMITS_HINT } from "../src/hint.ts";
 import { codexPackage, RESERVED_PROMPT_PREFIXES, TURN_LIMIT_MS } from "../src/index.ts";
 import { contextWindowFor, MODEL_TABLE, modelChoice } from "../src/model.ts";
 import {
+	actionOf,
 	answerUnexpectedRequest,
 	classifyPermissionRequest,
 	DECLINE_OPTION_IDS,
+	EXTRA_STABLE_ACTION_FIELDS,
 	PERSISTING_OPTION_IDS,
 } from "../src/requests.ts";
 import { SESSION_TITLE, setSessionTitle } from "../src/title.ts";
@@ -35,6 +37,7 @@ const FACTS = JSON.parse(
 	defaults: { DEFAULT_MODEL_ID: string; DEFAULT_REASONING_EFFORT: string };
 	modelCatalog: Record<string, { efforts: string[]; codexWindow?: { declared: number } }>;
 	threadStatus: { success: string; failure: string };
+	allowedBackground: Record<string, { afterCancel?: boolean }>;
 };
 
 function status(type: string): unknown {
@@ -137,18 +140,142 @@ describe("a permission request under never", () => {
 		}
 	});
 	it("classifies by the tool call's kind and never as Uffici's tool", () => {
-		expect(
-			classifyPermissionRequest(request({ kind: "execute", rawInput: { command: ["ls", "-a"] } })),
-		).toEqual({ kind: "command", action: "ls -a" });
-		expect(
-			classifyPermissionRequest(
-				request({ kind: "execute", rawInput: { command: "curl x", host: "h" } }),
-			),
-		).toEqual({ kind: "network_host", action: "curl x" });
-		expect(classifyPermissionRequest(request({ kind: "execute" }))).toEqual({ kind: "command" });
 		expect(classifyPermissionRequest(request({ kind: "edit" }))).toEqual({ kind: "edit_outside" });
 		expect(classifyPermissionRequest(request({ kind: "think" }))).toEqual({ kind: "other" });
 		expect(classifyPermissionRequest(request(null))).toEqual({ kind: "other" });
+		expect(classifyPermissionRequest(request({ kind: "execute" }), FOLDER)).toEqual({
+			kind: "other",
+		});
+	});
+});
+
+const FOLDER = { folder: "/work/conv-1" };
+
+describe("a command a person can allow (#3418 requirement 2)", () => {
+	const FOLDER_PATH = "/work/conv-1";
+	const options = [
+		{ optionId: "allow_once", name: "Allow", kind: "allow_once" },
+		{ optionId: "accept_execpolicy_amendment", name: "Always", kind: "allow_always" },
+		{ optionId: "cancel", name: "Cancel", kind: "reject_once" },
+	];
+	function command(
+		text: string,
+		extra: { input?: Record<string, unknown>; call?: Record<string, unknown> } = {},
+		offered = options,
+	): PermissionRequest {
+		return {
+			sessionId: "s",
+			toolCall: {
+				toolCallId: "t1",
+				kind: "execute",
+				status: "pending",
+				title: text,
+				rawInput: { command: text, cwd: FOLDER_PATH, ...extra.input },
+				...extra.call,
+			},
+			options: offered,
+		};
+	}
+	const at = { folder: FOLDER_PATH };
+
+	it("is a command with its action and allow_once only when every check holds", () => {
+		expect(classifyPermissionRequest(command("touch x"), at)).toEqual({
+			kind: "command",
+			action: "touch x",
+			onceOptionId: "allow_once",
+		});
+	});
+
+	it("is `other` for each failed check", () => {
+		const cases: PermissionRequest[] = [
+			command("touch x", { input: { cwd: "/elsewhere" } }),
+			command("touch x", { input: { additionalPermissions: {} } }),
+			command("touch x", { input: { url: "https://example.com" } }),
+			command(
+				"touch x",
+				{},
+				options.filter((option) => option.optionId !== "allow_once"),
+			),
+			command(
+				"touch x",
+				{},
+				options.filter((option) => option.optionId !== "cancel"),
+			),
+			command("touch x", {}, [
+				...options,
+				{ optionId: "apply_network_policy_amendment-0", name: "Host", kind: "allow_always" },
+			]),
+			command("touch x", { call: { title: "tcp network access to example.com" } }),
+			command("", {}),
+			// An `allow_once` id whose kind is not allow_once, a `cancel` whose kind is not reject_once.
+			command("touch x", {}, [
+				{ optionId: "allow_once", name: "Allow", kind: "allow_always" },
+				options[2] as (typeof options)[number],
+			]),
+			command("touch x", {}, [
+				options[0] as (typeof options)[number],
+				{ optionId: "cancel", name: "Cancel", kind: "reject_always" },
+			]),
+		];
+		for (const entry of cases) {
+			expect(classifyPermissionRequest(entry, at)).toEqual({ kind: "other" });
+		}
+		// No working folder known: never a command.
+		expect(classifyPermissionRequest(command("touch x"))).toEqual({ kind: "other" });
+		// Not a string command.
+		expect(
+			classifyPermissionRequest(command("ls", { input: { command: ["ls", "-a"] } }), at),
+		).toEqual({ kind: "other" });
+	});
+
+	it("builds the action from rawInput.command alone on the pinned record, for every spelling", () => {
+		const facts = JSON.parse(
+			readFileSync(join(import.meta.dirname, "..", "dev", "probe-facts.json"), "utf8"),
+		) as {
+			permissionCommand: {
+				spellings: Record<
+					string,
+					{ stable: { title: string; kind: string; rawInput: { command: string; cwd: string } } }
+				>;
+			};
+		};
+		const spellings = Object.values(facts.permissionCommand.spellings);
+		expect(spellings.length).toBeGreaterThanOrEqual(8);
+		for (const { stable } of spellings) {
+			const request: PermissionRequest = {
+				sessionId: "s",
+				toolCall: { toolCallId: "t", status: "pending", ...stable },
+				options,
+			};
+			expect(actionOf(request)).toBe(stable.rawInput.command);
+			expect(classifyPermissionRequest(request, { folder: stable.rawInput.cwd })).toEqual({
+				kind: "command",
+				action: stable.rawInput.command,
+				onceOptionId: "allow_once",
+			});
+		}
+		expect(EXTRA_STABLE_ACTION_FIELDS).toEqual([]);
+	});
+
+	it("gives two asks of one command one action, and one title over two programs two", () => {
+		const first = command("ls", {
+			call: { toolCallId: "a", status: "pending", _meta: { reason: "x" } },
+		});
+		const second = command("ls", {
+			call: { toolCallId: "b", status: "in_progress", _meta: { reason: "other reason" } },
+		});
+		expect(actionOf(first)).toBe(actionOf(second));
+		const bash = command("bash -lc 'ls'", { call: { title: "ls" } });
+		const fake = command(`${FOLDER_PATH}/sh -c 'ls'`, { call: { title: "ls" } });
+		expect(actionOf(bash)).toBe("bash -lc 'ls'");
+		expect(actionOf(fake)).toBe(`${FOLDER_PATH}/sh -c 'ls'`);
+		expect(actionOf(bash)).not.toBe(actionOf(fake));
+		// The title never enters it.
+		expect(actionOf(command("touch x", { call: { title: "TITLE-MARK" } }))).not.toContain(
+			"TITLE-MARK",
+		);
+		// Bytes as received: a trailing space is another action.
+		expect(actionOf(command("ls "))).toBe("ls ");
 	});
 });
 
@@ -285,7 +412,7 @@ describe("the package's fixed answers", () => {
 		const instance = { home: "/h", dataDir: "/d", machine: {} };
 		expect(await codexPackage.signInState(instance)).toBe("unknown");
 		expect(await codexPackage.contextWindowTokens(instance)).toBe(475_000);
-		expect(await codexPackage.checkBeforePrompt(instance)).toEqual({ restart: false });
+		expect(await codexPackage.checkBeforePrompt(instance)).toEqual({ restart: false, changed: [] });
 		expect(codexPackage.mapQuestion({})).toBe(undefined);
 		expect(codexPackage.logLineFilter?.({ a: 1 })).toEqual({ a: 1 });
 		const session = {
@@ -294,6 +421,45 @@ describe("the package's fixed answers", () => {
 			send: async () => ({}),
 		};
 		await expect(codexPackage.alignSession(session)).resolves.toBe(undefined);
-		await expect(codexPackage.stopTurn(session)).resolves.toBe(undefined);
+		await expect(codexPackage.stopTurn(session)).resolves.toBe("close");
+	});
+});
+
+describe("stopTurn (#3388 requirement 5)", () => {
+	it("asks for the session's close, because a recorded command outlives a cancel", async () => {
+		const outlives = Object.values(FACTS.allowedBackground).some(
+			(row) => typeof row === "object" && row?.afterCancel === true,
+		);
+		const session = {
+			sessionId: "s",
+			modeState: { modes: null, configOptions: null },
+			send: async () => ({}),
+		};
+		// The reason: the probe records a detached command outliving a cancel. Were that
+		// ever recorded false, this answer is the one to revisit (#3388 requirement 5).
+		expect(outlives).toBe(true);
+		await expect(codexPackage.stopTurn(session)).resolves.toBe("close");
+	});
+});
+
+describe("restartsMessage (#3388 requirement 1)", () => {
+	it("is a retry update of a cut stream, from its code alone", () => {
+		const retry = (cut: unknown) => ({
+			sessionUpdate: "session_info_update",
+			_meta: { codex: { error: { codexErrorInfo: { responseStreamDisconnected: cut } } } },
+		});
+		expect(restartsMessage(retry({ httpStatusCode: null }))).toBe(true);
+		expect(restartsMessage(retry({ httpStatusCode: 429 }))).toBe(true);
+		expect(restartsMessage(retry("stream disconnected"))).toBe(false);
+		expect(
+			restartsMessage({ _meta: { codex: { threadStatus: { type: FACTS.threadStatus.failure } } } }),
+		).toBe(false);
+		expect(restartsMessage({ _meta: { codex: { error: { codexErrorInfo: "other" } } } })).toBe(
+			false,
+		);
+		for (const value of [null, "x", [], {}, { _meta: [] }, { _meta: { codex: [] } }]) {
+			expect(restartsMessage(value)).toBe(false);
+		}
+		expect(codexPackage.restartsMessage(retry({}))).toBe(true);
 	});
 });

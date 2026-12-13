@@ -381,6 +381,56 @@ describe("readiness", () => {
 		).resolves.toEqual({ ok: false, reason: "confinement_unavailable" });
 	});
 
+	it("carries a fault's detail to the log line and the status report, and drops one that is not a word (#3515)", async () => {
+		const instance = { home: "/h", dataDir: "/d", machine: {} };
+		await expect(
+			standingChecks(
+				testPackage({
+					detectDrift: async () => {
+						throw new InstanceNotReady("drift", "x", "unknown_file");
+					},
+				}),
+				instance,
+			),
+		).resolves.toEqual({ ok: false, reason: "drift", cause: "home", detail: "unknown_file" });
+		expect(new InstanceNotReady("drift", "x", "/root/secret").detail).toBeUndefined();
+		const w = wire();
+		const readiness = new Readiness(w, new FakeClock(), async () => ({ ok: true }));
+		readiness.report("drift", "home", false, "unknown_file");
+		expect(w.warns).toEqual([
+			{ event: "instance_not_ready", reason: "drift", cause: "home", kind: "unknown_file" },
+		]);
+		expect(w.statuses).toEqual([{ ready: false, reason: "drift", detail: "unknown_file" }]);
+		readiness.stop();
+	});
+
+	it("re-reports a standing reason whose detail changed, and not one whose detail held (#3515 review)", async () => {
+		const clock = new FakeClock();
+		const w = wire();
+		const answers: Awaited<ReturnType<typeof standingChecks>>[] = [
+			{ ok: false, reason: "drift", cause: "home", detail: "unknown_file" },
+			{ ok: false, reason: "drift", cause: "home", detail: "program_changed" },
+		];
+		const readiness = new Readiness(
+			w,
+			clock,
+			async () =>
+				answers.shift() ?? { ok: false, reason: "drift", cause: "home", detail: "program_changed" },
+		);
+		readiness.report("drift", "home", false, "unknown_file");
+		clock.advance(RECHECK_MS);
+		await until(() => clock.pending === 1);
+		clock.advance(RECHECK_MS);
+		await until(() => w.statuses.length === 2);
+		clock.advance(RECHECK_MS);
+		await until(() => clock.pending === 1);
+		expect(w.statuses).toEqual([
+			{ ready: false, reason: "drift", detail: "unknown_file" },
+			{ ready: false, reason: "drift", detail: "program_changed" },
+		]);
+		readiness.stop();
+	});
+
 	it("re-checks every minute, reports a changed reason, clears only an unheld fault", async () => {
 		const clock = new FakeClock();
 		const w = wire();
@@ -658,6 +708,24 @@ describe("the adapter's process", () => {
 		await agent.exited;
 		expect(readFileSync(file, "utf8")).toBe("before\nfrom the adapter\n");
 		expect(statSync(file).mode & 0o777).toBe(0o600);
+	});
+
+	it("🔴 hands every adapter stderr line to the shipper's hook, and still keeps a local copy (#3421)", async () => {
+		const file = join(dir(), "adapter-stderr.log");
+		const lines: string[] = [];
+		const agent = await AgentProcess.spawn(
+			{
+				command: process.execPath,
+				args: ["-e", "process.stderr.write('one\\ntwo\\n')"],
+				env: {},
+				stderrFile: file,
+			},
+			(line) => lines.push(line),
+		);
+		await agent.exited;
+		await until(() => lines.length === 2);
+		expect(lines).toEqual(["one", "two"]);
+		await until(() => readFileSync(file, "utf8") === "one\ntwo\n");
 	});
 
 	it("moves a stderr file past its bound aside once and starts a fresh one", () => {

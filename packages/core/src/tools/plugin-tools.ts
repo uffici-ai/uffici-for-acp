@@ -4,8 +4,8 @@
  *
  * `uffici_rerun` is implemented here: it is forwarded as `tools.rerun`, and only to a
  * companion whose hello lists `rerun`. The other seven answer that they are not
- * available yet; the memory and file tools replace those handlers through
- * `registerPluginTool`. Every description is Uffici-authored and at most 1,024
+ * available until the plugin registers theirs through `registerPluginTool`: the
+ * memory tools' (`memory/tools.ts`) and the file tools' (`files/tools.ts`, #3262). Every description is Uffici-authored and at most 1,024
  * characters.
  */
 
@@ -94,10 +94,13 @@ export const PLUGIN_TOOLS: readonly PresentedTool[] = Object.freeze(
 		{
 			name: "uffici_download",
 			description:
-				"Download a file from this organization's Uffici files into this conversation's working folder, so your own tools can open it: an attachment of this conversation by its attachment_id, or a file in Uffici Files by its path. Answers where it landed, its size and its type; never its content.",
+				"Download a file from this organization's Uffici files into this conversation's working folder, so your own tools can open it: an attachment of this conversation by its attachmentId, or a file in Uffici Files by its filesPath — exactly one of the two. Answers its path in the working folder, its size and its type; never its content.",
 			inputSchema: object({
-				attachment_id: { type: "string", description: "An attachment's id." },
-				path: { type: "string", description: "A path in this organization's Uffici Files." },
+				attachmentId: { type: "string", description: "An attachment's id." },
+				filesPath: {
+					type: "string",
+					description: "A path in this organization's Uffici Files.",
+				},
 			}),
 		},
 		{
@@ -106,20 +109,20 @@ export const PLUGIN_TOOLS: readonly PresentedTool[] = Object.freeze(
 				"Save a file from this conversation's working folder in this organization's Uffici Files, at a path you name. Replacing a file already there needs overwrite, and a person approves it first. Answers the saved path and the size.",
 			inputSchema: object(
 				{
-					local_path: { type: "string", description: "The file, in the working folder." },
+					path: { type: "string", description: "The file, relative to the working folder." },
 					to: { type: "string", description: "The path in Uffici Files to save it at." },
 					overwrite: { type: "boolean", description: "Replace a file already at `to`." },
 				},
-				["local_path", "to"],
+				["path", "to"],
 			),
 		},
 		{
 			name: "uffici_attach",
 			description:
-				"Attach a file from this conversation's working folder to your reply in this Uffici conversation, so the people in it can open it. Answers the attachment and its size.",
+				"Attach a file from this conversation's working folder to your reply in this Uffici conversation, so the people in it can open it — at most 20 to one reply. Answers the attachment and its size.",
 			inputSchema: object(
-				{ local_path: { type: "string", description: "The file, in the working folder." } },
-				["local_path"],
+				{ path: { type: "string", description: "The file, relative to the working folder." } },
+				["path"],
 			),
 		},
 	].map((tool) => Object.freeze(tool)),

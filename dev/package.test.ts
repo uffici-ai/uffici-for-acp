@@ -18,6 +18,7 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { SANDBOX_SENTENCES } from "../packages/codex/src/sandbox-check.ts";
 import { ASSET_ENTRIES } from "./asset-entries.ts";
 import { buildAll, ROOT, stagedDir } from "./build.ts";
 import {
@@ -101,6 +102,26 @@ describe("the packaged release", () => {
 			.map((entry) => entry.replace(/^uffici-for-acp-codex\/?/, ""))
 			.filter((entry) => entry !== "");
 		expect(inside.sort()).toEqual([...(ASSET_ENTRIES.codex ?? [])].sort());
+	});
+
+	it("🔴 ships the sandbox's preparation script, byte for byte, and the sandbox sentence names it (#3526)", () => {
+		expect(
+			tarRead(join(release, assetName("codex")), "uffici-for-acp-codex/prepare-linux-sandbox.sh"),
+		).toBe(readFileSync(join(ROOT, "dev", "prepare-linux-sandbox.sh"), "utf8"));
+		const manifest = JSON.parse(
+			readFileSync(join(ROOT, "packages", "codex", "uffici-plugin.json"), "utf8"),
+		) as {
+			preflight: { failures: Record<string, string> };
+			install: { command: string[]; failures?: Record<string, string> }[];
+		};
+		expect(SANDBOX_SENTENCES.cannot_start).toContain(
+			"prepare-linux-sandbox.sh, in this plugin's release archive",
+		);
+		expect(manifest.preflight.failures["21"]).toBe(SANDBOX_SENTENCES.cannot_start);
+		const check = manifest.install.find((step) =>
+			step.command.some((arg) => arg.endsWith("sandbox-check.js")),
+		);
+		expect(check?.failures?.["21"]).toBe(SANDBOX_SENTENCES.cannot_start);
 	});
 
 	it("stamps the tag's version into the archive's manifest and leaves the build's own copy alone", () => {

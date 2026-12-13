@@ -1,12 +1,15 @@
 /**
  * The adapter's process: spawned as the leader of its own process group, spoken to
- * over its stdio. Its stderr is never read: what an adapter writes there may carry
- * anything, and the core forwards none of it. A command naming a `stderrFile` (a
- * development build's) has it appended there (`openLocalLog`).
+ * over its stdio. Its stderr is read line by line only for the log shipper (#3421): each
+ * line goes to `onStderrLine`, which holds it to the shipper's bounds, the wire-token
+ * check and the package's own rules before anything leaves; nothing else reads it. A
+ * command naming a `stderrFile` (a development build's) also has it appended there
+ * (`openLocalLog`).
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { closeSync } from "node:fs";
+import { closeSync, writeSync } from "node:fs";
+import { createInterface } from "node:readline";
 
 import type { AgentCommand } from "../harness-package.ts";
 import { openLocalLog } from "../log/local-file.ts";
@@ -39,9 +42,16 @@ export class AgentProcess {
 		});
 	}
 
-	/** Spawns the command, the leader of its own process group; rejects when it cannot start. */
-	static async spawn(command: AgentCommand): Promise<AgentProcess> {
-		const stderr = command.stderrFile === undefined ? "ignore" : openLocalLog(command.stderrFile);
+	/**
+	 * Spawns the command, the leader of its own process group; rejects when it cannot start.
+	 * With `onStderrLine`, the adapter's stderr is read line by line and handed to it.
+	 */
+	static async spawn(
+		command: AgentCommand,
+		onStderrLine?: (line: string) => void,
+	): Promise<AgentProcess> {
+		const file = command.stderrFile === undefined ? undefined : openLocalLog(command.stderrFile);
+		const stderr = onStderrLine !== undefined ? "pipe" : (file ?? "ignore");
 		let child: ChildProcess;
 		try {
 			child = spawn(command.command, [...command.args], {
@@ -50,9 +60,28 @@ export class AgentProcess {
 				detached: true,
 				stdio: ["pipe", "pipe", stderr],
 			});
-		} finally {
+		} catch (error) {
+			if (file !== undefined) closeSync(file);
+			throw error;
+		}
+		if (onStderrLine === undefined || child.stderr === null) {
 			// The child holds its own copy of the descriptor.
-			if (typeof stderr === "number") closeSync(stderr);
+			if (file !== undefined) closeSync(file);
+		} else {
+			const lines = createInterface({ input: child.stderr, crlfDelay: Number.POSITIVE_INFINITY });
+			lines.on("line", (line) => {
+				if (file !== undefined) {
+					try {
+						writeSync(file, `${line}\n`);
+					} catch {
+						// The local copy is a development aid; the shipped line still goes.
+					}
+				}
+				onStderrLine(line);
+			});
+			lines.once("close", () => {
+				if (file !== undefined) closeSync(file);
+			});
 		}
 		const started = await new Promise<boolean>((resolve) => {
 			child.once("spawn", () => resolve(true));

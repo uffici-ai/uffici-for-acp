@@ -190,6 +190,27 @@ describe("what reaches systemPrompt", () => {
 	});
 });
 
+describe("a session loaded after a restart (#3261)", () => {
+	it("is reopened by load under its stored id, acked resumed, and its prompt goes to it", async () => {
+		const first = await start({ agentSetup: LOAD_ONLY });
+		await first.brief("r1", { conversationId: "c1", extra: { context: CONTEXT } });
+		await first.closed("r1");
+		const dataDir = first.wire.standIn.env().UFFICI_PLUGIN_DATA as string;
+		const map = readFileSync(join(dataDir, SESSION_MAP_FILE), "utf8");
+		const sessionId = first.agent.promptSession(0);
+
+		const second = await start({ agentSetup: LOAD_ONLY, sessionMap: map });
+		await second.brief("r2", { conversationId: "c1", extra: { context: CONTEXT } });
+		expect(await second.closed("r2")).toMatchObject({ outcome: "answered" });
+		expect(second.agent.calls("session/new")).toEqual([]);
+		const loaded = second.agent.calls("session/load");
+		expect(loaded).toHaveLength(1);
+		expect((loaded[0]?.params as { sessionId?: string } | undefined)?.sessionId).toBe(sessionId);
+		expect(second.ack("r2")[0]).toMatchObject({ session: "resumed" });
+		expect(second.agent.promptSession(0)).toBe(sessionId);
+	});
+});
+
 describe("a block that changed under an open session", () => {
 	it("sends an edited context as one context_change part, then puts it in systemPrompt at the next open", async () => {
 		const current = await start();

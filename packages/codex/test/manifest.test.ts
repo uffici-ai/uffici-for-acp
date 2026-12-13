@@ -14,12 +14,14 @@ import { describe, expect, it } from "vitest";
 import { PROFILE_READ_ROOTS, TMP_ROOTS } from "../src/config.ts";
 import { MACHINE_POLICY_SENTENCE } from "../src/policy.ts";
 import { SANDBOX_SENTENCES } from "../src/sandbox-check.ts";
+import { SIGN_IN_EXIT, SIGN_IN_WAYS } from "../src/sign-in.ts";
 import { INSTALL_EXIT } from "../src/steps/install.ts";
 import { PREFLIGHT_EXIT } from "../src/steps/preflight.ts";
 import { SANDBOX_CHECK_EXIT } from "../src/steps/sandbox-check.ts";
 
 const MANIFEST_PATH = new URL("../uffici-plugin.json", import.meta.url);
 const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8")) as Record<string, unknown>;
+const SIGN_IN_COMMAND_HINT = manifest.signInCommandHint as string[];
 
 /** Every key a version 2 manifest must carry. */
 export const V2_REQUIRED = [
@@ -94,6 +96,35 @@ describe("uffici-plugin.json", () => {
 		);
 	});
 
+	it("gives the sign-in step's exit codes, and only those, a sentence (#3387)", () => {
+		const failures = (manifest as { signIn: { failures: Record<string, string> } }).signIn.failures;
+		expect(Object.keys(failures).map(Number).sort()).toEqual(Object.values(SIGN_IN_EXIT).sort());
+	});
+
+	it("🔴 renders the four sign-in commands exactly, holding only the manifest's placeholders and no key (#3387 requirement 4)", () => {
+		const render = (line: string) =>
+			line
+				.replaceAll("${instanceHome}", "/INSTANCE-MARK")
+				.replaceAll("${pluginDir}", "/PLUGIN-MARK");
+		const launcher = `env -i PATH="$PATH" CODEX_HOME="/INSTANCE-MARK/codex-home" HOME="/INSTANCE-MARK/os-home" "/PLUGIN-MARK/node_modules/.bin/codex" -c cli_auth_credentials_store=file`;
+		expect(SIGN_IN_COMMAND_HINT.map(render)).toEqual([
+			`${launcher} login`,
+			`${launcher} login --device-auth`,
+			`printenv OPENAI_API_KEY | ${launcher} login --with-api-key`,
+			`printenv CODEX_ACCESS_TOKEN | ${launcher} login --with-access-token`,
+		]);
+		// One line per way, in the menu's order, each line the way's own arguments.
+		expect(SIGN_IN_COMMAND_HINT.map((line) => line.split('codex" ')[1])).toEqual(
+			SIGN_IN_WAYS.map((way) => way.args.join(" ")),
+		);
+		for (const line of SIGN_IN_COMMAND_HINT) {
+			for (const [, name] of line.matchAll(/\$\{([A-Za-z]+)\}/g)) {
+				expect(["instanceHome", "pluginDir"]).toContain(name);
+			}
+			expect(line).not.toMatch(/sk-[A-Za-z0-9]|[A-Za-z0-9_-]{32,}/);
+		}
+	});
+
 	it("declares exactly this surface", () => {
 		expect(manifest).toEqual({
 			manifestVersion: 2,
@@ -133,8 +164,23 @@ describe("uffici-plugin.json", () => {
 			},
 			// `USER` and `LANG` alone: no `HOME`, no proxy or certificate variable.
 			run: { command: ["node", "${pluginDir}/index.js"], env: {}, passEnv: ["USER", "LANG"] },
+			// #3387: `uffici sign-in` runs it on the person's terminal.
+			signIn: {
+				command: ["node", "${pluginDir}/sign-in.js"],
+				failures: {
+					"30": "Sign-in did not complete. Run uffici sign-in again and choose a way; a device code needs the account's security settings to allow device-code sign-in.",
+					"31": "This step is run by uffici sign-in, not by hand.",
+					"32": "A key or token can only be pasted in a terminal window: run uffici sign-in there.",
+				},
+			},
+			signInNotice: "SIGN-IN-NOTICE.txt",
+			signInCommandHint: SIGN_IN_COMMAND_HINT,
+			// #3421: `uffici doctor` runs it and prints its lines under `plugin`.
+			doctor: { command: ["node", "${pluginDir}/doctor.js", "${instanceHome}", "${dataDir}"] },
 			notice: "NOTICE.txt",
 			instanceHome: "instances/codex",
+			// The folders under the person's home the harness keeps credentials in (#3431).
+			denyRoots: ["~/.codex", "~/.claude"],
 			// The settings a person may change on the agent's page; `approvals` offers `never`
 			// alone until the approval path is released.
 			settings: [
@@ -201,7 +247,7 @@ describe("uffici-plugin.json", () => {
 				{
 					key: "approvals",
 					type: "enum",
-					values: ["never"],
+					values: ["never", "ask"],
 					default: "never",
 					group: "advanced",
 					restart: true,
@@ -225,10 +271,13 @@ describe("uffici-plugin.json", () => {
 		]);
 	});
 
-	it("names a notice the package ships: six sentences, one per line", () => {
-		// The wording itself is held equal to the portal's at the source.
+	it("names a notice the package ships: one warning per line, none empty", () => {
+		// The wording and its lines are held equal to the portal's at the source; how many
+		// lines there are is whatever the platform's warnings are, so no count is pinned here.
 		const text = readFileSync(new URL(`../${manifest.notice}`, import.meta.url), "utf8");
 		expect(text.endsWith("\n")).toBe(true);
-		expect(text.trimEnd().split("\n")).toHaveLength(6);
+		const lines = text.trimEnd().split("\n");
+		expect(lines.length).toBeGreaterThan(0);
+		for (const line of lines) expect(line).toMatch(/^\S.*\.$/);
 	});
 });

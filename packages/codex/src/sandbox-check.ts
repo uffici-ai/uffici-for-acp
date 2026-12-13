@@ -31,7 +31,7 @@ export const SANDBOX_CHECK_TIMEOUT_MS = 60_000;
 /** The sentence each answer other than `ok` ends a brief with. */
 export const SANDBOX_SENTENCES: Readonly<Record<Exclude<SandboxVerdict, "ok">, string>> = {
 	cannot_start:
-		"The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, the preparation script in the setup guide does both, as root), then run setup again.",
+		"The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, prepare-linux-sandbox.sh, in this plugin's release archive, does both when run as root), then run setup again.",
 	does_not_confine:
 		"The sandbox started but did not confine a command. This system is not supported.",
 };
@@ -60,6 +60,34 @@ export interface SandboxCheckInput {
 	/** The search path a command gets; the companion's. */
 	readonly path?: string | undefined;
 	readonly timeoutMs?: number;
+	/**
+	 * Handed the end of what the program wrote to its standard error, flattened and
+	 * bounded ({@link stderrTail}), when it wrote anything (#3519): the install step prints
+	 * it beside `cannot_start`. Never logged — it names paths on this machine.
+	 */
+	readonly onStderr?: (tail: string) => void;
+}
+
+/** The most of the program's standard error the check keeps, from its end. */
+export const STDERR_KEPT_BYTES = 4_096;
+/** C0 and C1 control characters, DEL included: never shown as they are. */
+function isControl(ch: string): boolean {
+	const code = ch.codePointAt(0) ?? 0;
+	return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+}
+
+/** The most characters of it a person is shown. */
+export const STDERR_TAIL_CHARS = 400;
+
+/**
+ * The end of what the program wrote, on one line: every control character a space,
+ * runs of space one, clipped from the front to {@link STDERR_TAIL_CHARS} — so a long
+ * or hostile output can neither flood the terminal nor move its cursor.
+ */
+export function stderrTail(text: string): string {
+	const visible = Array.from(text, (ch) => (isControl(ch) ? " " : ch)).join("");
+	const flat = visible.replace(/\s+/g, " ").trim();
+	return flat.length <= STDERR_TAIL_CHARS ? flat : `…${flat.slice(-(STDERR_TAIL_CHARS - 1))}`;
 }
 
 /** The verdict from what the script printed and whether the outside write landed. */
@@ -77,13 +105,14 @@ function run(
 	env: Record<string, string>,
 	cwd: string,
 	timeoutMs: number,
-): Promise<string> {
+): Promise<{ readonly output: string; readonly stderr: string }> {
 	return new Promise((resolve) => {
 		let output = "";
+		let stderr = "";
 		const child = spawn(program, args, {
 			env,
 			cwd,
-			stdio: ["ignore", "pipe", "ignore"],
+			stdio: ["ignore", "pipe", "pipe"],
 			detached: true,
 		});
 		// The whole group: a command still holding the output open would keep the check waiting.
@@ -95,13 +124,16 @@ function run(
 		child.stdout?.on("data", (chunk: Buffer) => {
 			output += chunk.toString("utf8");
 		});
+		child.stderr?.on("data", (chunk: Buffer) => {
+			stderr = (stderr + chunk.toString("utf8")).slice(-STDERR_KEPT_BYTES);
+		});
 		child.once("error", () => {
 			clearTimeout(timer);
-			resolve("");
+			resolve({ output: "", stderr });
 		});
 		child.once("close", () => {
 			clearTimeout(timer);
-			resolve(output);
+			resolve({ output, stderr });
 		});
 	});
 }
@@ -124,13 +156,15 @@ export async function sandboxCheck(input: SandboxCheckInput): Promise<SandboxVer
 			HOME: input.osHome,
 			PATH: input.path ?? "/usr/bin:/bin:/usr/sbin:/sbin",
 		};
-		const output = await run(
+		const { output, stderr } = await run(
 			input.program,
 			["sandbox", "--", "/bin/sh", "-c", SANDBOX_SCRIPT, "sh", codexCanary, dataCanary, outside],
 			env,
 			folder,
 			input.timeoutMs ?? SANDBOX_CHECK_TIMEOUT_MS,
 		);
+		const tail = stderrTail(stderr);
+		if (tail !== "") input.onStderr?.(tail);
 		return sandboxVerdict(output, existsSync(outside));
 	} finally {
 		rmSync(folder, { recursive: true, force: true });

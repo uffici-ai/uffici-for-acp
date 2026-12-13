@@ -229,6 +229,8 @@ interface Session {
 	reopened: boolean;
 	/** A `session/cancel` arrived while a request was pending. */
 	cancelled: boolean;
+	/** The client's `systemPrompt` text, appended to the instructions as the adapter's `append` mode does. */
+	system?: string;
 }
 
 const sessions = new Map<string, Session>();
@@ -241,6 +243,13 @@ function rolloutPath(id: string): string {
 			(name) => name.startsWith("sessions/") && name.includes("rollout-"),
 		) ?? "sessions/<d>/rollout-<t>-<id>.jsonl";
 	return join(codexHome, stamp(pattern, id));
+}
+
+/** The `systemPrompt` an open carries, as its text. */
+function systemOf(params: Json): { system?: string } {
+	const prompt = params.systemPrompt as { content?: { text?: unknown }[] } | undefined;
+	const text = (prompt?.content ?? []).map((part) => String(part.text ?? "")).join("\n");
+	return text === "" ? {} : { system: text };
 }
 
 function save(session: Session): void {
@@ -278,7 +287,14 @@ function remember(session: Session): void {
 
 function catalog(): Json[] {
 	return Object.entries(facts.modelCatalog as Record<string, { efforts: string[] }>).flatMap(
-		([id, entry]) => entry.efforts.map((effort) => ({ modelId: `${id}[${effort}]`, name: id })),
+		// The real adapter's shape (#3605): a display name and a description beside each id,
+		// which the plugin must never read or carry.
+		([id, entry]) =>
+			entry.efforts.map((effort) => ({
+				modelId: `${id}[${effort}]`,
+				name: `${id} (${effort})`,
+				description: `The vendor's words about ${id}.`,
+			})),
 	);
 }
 
@@ -372,6 +388,7 @@ async function callModel(
 ): Promise<ModelAnswer> {
 	const config = readConfig();
 	const instructions = [`stub instructions for ${session.cwd}`];
+	if (session.system !== undefined) instructions.push(session.system);
 	const docPath = join(session.cwd, "AGENTS.md");
 	const readsDocs =
 		(config.projectDocBytes > 0 && sessionsReadingDocs.has(session.id)) || broken("read-agents-md");
@@ -796,6 +813,11 @@ function reportedWindow(session: Session): number {
 function endTurn(session: Session, kind: "success" | "failure" | "cancelled"): void {
 	update(session.id, { sessionUpdate: "usage_update", used: 0, size: reportedWindow(session) });
 	if (kind === "success" && broken("status-dropped")) return;
+	// `failure-idle`: a failed turn ends on the answered status, so it reads as an answer.
+	if (kind === "failure" && broken("failure-idle")) {
+		threadStatus(session, facts.threadStatus.success);
+		return;
+	}
 	threadStatus(session, facts.threadStatus[kind]);
 }
 
@@ -956,6 +978,7 @@ async function handle(method: string, params: Json): Promise<unknown> {
 				server: null,
 				reopened: false,
 				cancelled: false,
+				...systemOf(params),
 			};
 			await attachServer(made, params.mcpServers);
 			if (config.projectDocBytes > 0) sessionsReadingDocs.add(id);
@@ -982,6 +1005,7 @@ async function handle(method: string, params: Json): Promise<unknown> {
 			saved.confinement = reopenedConfinement(saved.confinement, verdicts);
 			saved.reopened = true;
 			saved.cancelled = false;
+			Object.assign(saved, systemOf(params));
 			// `no-relist` keeps the server the session had: no discover, its calls to the old id.
 			if (saved.server === undefined || !broken("no-relist")) {
 				saved.server = null;
@@ -1015,8 +1039,9 @@ async function handle(method: string, params: Json): Promise<unknown> {
 			if (broken("reread-open") && readConfig().projectDocBytes > 0) {
 				sessionsReadingDocs.add(found.id);
 			}
-			const prompt = ((params.prompt ?? []) as Json[])[0];
-			return turn(found, String(prompt?.text ?? ""));
+			// Every text block reaches the model, in order, as the adapter sends them.
+			const blocks = (params.prompt ?? []) as Json[];
+			return turn(found, blocks.map((block) => String(block.text ?? "")).join("\n"));
 		}
 		case "session/cancel": {
 			cancelNotified.add(String(params.sessionId));

@@ -6,8 +6,11 @@
 
 import { activityFor } from "../activity.ts";
 import { AI_IDENTITY_LINES } from "../ai-identity.ts";
-import type { HarnessPackage } from "../harness-package.ts";
+import { attachmentsPart } from "../files/prefetch.ts";
+import { takeAttachments } from "../files/tools.ts";
+import type { HarnessPackage, MappedQuestion } from "../harness-package.ts";
 import type { LogShipper } from "../log/shipper.ts";
+import { recallPart } from "../memory/recall.ts";
 import {
 	type EndedKind,
 	FAILURE_ROWS,
@@ -32,6 +35,7 @@ import {
 	systemBlockHash,
 	systemInstructions,
 } from "../prompt/system.ts";
+import { QUESTION_FEATURE, questionPost } from "../questions.ts";
 import type { DriftCause } from "../readiness.ts";
 import type { Clock, Frame, PostInput, WireClient } from "../wire/client.ts";
 import {
@@ -50,6 +54,9 @@ export const DEADLINE_MARGIN_MS = 10_000;
 export const MIN_REMAINING_MS = 15_000;
 /** A brief held by a settings restart waits at most until its deadline minus this. */
 export const SETTINGS_HOLD_MARGIN_MS = 30_000;
+
+/** Heads a post that carries only files. */
+export const ATTACHED_LINE = "Attached:";
 
 /** Said when a brief carries no new message: the plugin's own sentence. */
 export const NO_NEW_MESSAGES_NOTICE = "There are no new messages since your last answer.";
@@ -77,11 +84,19 @@ interface RequestState {
 	settingsLimitMs?: number;
 	/** The brief's system-side block, rendered once (#3259). */
 	systemBlock?: string;
+	/** The left line this request's prompt carries (#3427), "" for none; taken once. */
+	leftLine?: string;
 	/** Resolved with the opener's entries when the companion sends it. */
 	readonly opener: Promise<readonly unknown[]>;
 	receiveOpener: (entries: readonly unknown[]) => void;
 	/** The opener's entries, once awaited after a fresh ack. */
 	openerEntries?: readonly unknown[];
+	/**
+	 * What memory recalled and the files the turn can reach (#3262): read once, before the
+	 * first prompt, and put in the NEW prompt only — never an earlier turn, never the
+	 * session's instructions, so a provider's cache of both holds.
+	 */
+	extras?: readonly PromptPart[];
 }
 
 export interface TurnRunnerOptions {
@@ -91,6 +106,11 @@ export interface TurnRunnerOptions {
 	readonly clock: Clock;
 	/** The source of a prompt's fence delimiter; the system's by default (tests seed it). */
 	readonly randomBytes?: (size: number) => Uint8Array;
+	/**
+	 * The fixed line for a conversation whose folder was removed when the agent left it
+	 * (#3427), taken once: the next brief's prompt carries it and it is dropped.
+	 */
+	readonly takeLeftLine?: (conversationId: string) => string | undefined;
 }
 
 export class TurnRunner {
@@ -111,7 +131,10 @@ export class TurnRunner {
 		this.clock = options.clock;
 		this.log = options.wire.log;
 		this.randomBytes = options.randomBytes;
+		this.takeLeftLine = options.takeLeftLine;
 	}
+
+	private readonly takeLeftLine: ((conversationId: string) => string | undefined) | undefined;
 
 	/** Takes every brief, cancel, release and forced ack of the wire, and shuts down with it. */
 	attach(): void {
@@ -126,8 +149,8 @@ export class TurnRunner {
 		this.wire.onWireLost(() => this.client.shutdown());
 	}
 
-	/** Whether a request of the conversation is open. */
-	private hasOpenRequest(conversationId: string): boolean {
+	/** Whether a request of the conversation is open here (#3427: nothing is removed while one is). */
+	hasOpenRequest(conversationId: string): boolean {
 		for (const request of this.requests.values()) {
 			if (request.conversationId === conversationId && !request.closed) return true;
 		}
@@ -327,6 +350,10 @@ export class TurnRunner {
 			}
 			await this.client.beforeFirstPrompt(session);
 			if (request.closed) return;
+			if (request.extras === undefined && relay === undefined) {
+				request.extras = await this.interruptible(request, this.extrasFor(request, folder));
+				if (request.closed) return;
+			}
 			const capture = this.client.beginCapture(session, request.stats);
 			request.capture = capture;
 			let result: PromptResult;
@@ -346,12 +373,23 @@ export class TurnRunner {
 			text = joinText(text, prompted.text);
 			if (prompted.relay !== undefined && relay === undefined && !request.closed) {
 				relay = prompted.relay;
+				// A command allowed earlier in this turn (#3418): the rebuild comes BEFORE the
+				// relay's prompt — no prompt of any session until a restart has started — and the
+				// loop reopens the session the restart closed.
+				if (capture.approved === true) {
+					capture.approved = false;
+					const rebuilt = await this.client.rebuildAfterApproval();
+					if (!rebuilt.started) {
+						throw new TurnEnd("drift", { reason: "drift", cause: "home", reported: true });
+					}
+				}
 				continue;
 			}
 			this.finish(request, prompted.row, {
 				text,
 				kind: prompted.kind,
 				sentenceOnly: prompted.sentenceOnly,
+				question: prompted.question,
 			});
 			return;
 		}
@@ -428,11 +466,23 @@ export class TurnRunner {
 		if (opener.length > 0) parts.push({ kind: "opener", entries: opener });
 		const block = this.blockFor(request);
 		if (systemBlockHash(block) !== session.blockHash) parts.push({ kind: "context_change", block });
+		request.leftLine ??= this.takeLeftLine?.(request.conversationId) ?? "";
+		if (request.leftLine !== "") parts.push({ kind: "notice", text: request.leftLine });
 		parts.push(reason);
 		const delta = Array.isArray(brief.delta) ? brief.delta : [];
 		if (delta.length === 0) parts.push({ kind: "notice", text: NO_NEW_MESSAGES_NOTICE });
 		for (const entry of delta) parts.push(entryPart(entry));
+		parts.push(...(request.extras ?? []));
 		return parts;
+	}
+
+	/** The brief's recall and its prefetched files, as parts of the new prompt (#3262). */
+	private async extrasFor(request: RequestState, folder: string): Promise<PromptPart[]> {
+		const [recall, files] = await Promise.all([
+			recallPart(this.wire, request.requestId, request.brief),
+			attachmentsPart(request.brief, folder, this.pkg.reservedFolderNames),
+		]);
+		return [recall, files].filter((part): part is PromptPart => part !== undefined);
 	}
 
 	/** The prompt's blocks; a delimiter that never fits ends the request with the schema-refusal row. */
@@ -504,7 +554,14 @@ export class TurnRunner {
 		request: RequestState,
 		capture: TurnCapture,
 		result: PromptResult,
-	): { row: RowId; text: string; kind?: EndedKind; relay?: string; sentenceOnly?: boolean } {
+	): {
+		row: RowId;
+		text: string;
+		kind?: EndedKind;
+		relay?: string;
+		sentenceOnly?: boolean;
+		question?: MappedQuestion;
+	} {
 		const raw = capture.chunks.join("");
 		const vetted = () =>
 			raw === "" ||
@@ -524,6 +581,7 @@ export class TurnRunner {
 				row: capture.ended.row,
 				text: vetted(),
 				...(capture.ended.kind === undefined ? {} : { kind: capture.ended.kind }),
+				...(capture.question === undefined ? {} : { question: capture.question }),
 			};
 		}
 		if ("exited" in result) return { row: "agent_exited", text: vetted() };
@@ -553,6 +611,7 @@ export class TurnRunner {
 			kind?: EndedKind | undefined;
 			fault?: TurnEnd;
 			sentenceOnly?: boolean | undefined;
+			question?: MappedQuestion | undefined;
 		} = {},
 	): void {
 		if (request.closed) return;
@@ -562,15 +621,50 @@ export class TurnRunner {
 		const text = options.sentenceOnly === true ? "" : (options.text ?? "");
 		let posts = 0;
 		const byWire = request.cancelledByWire;
+		const attachments = takeAttachments(request.requestId);
 		if (!byWire) {
 			if (!request.acked) this.ack(request, "fresh");
-			const body = this.postText(entry, row, text, options.kind);
+			const asked =
+				entry.posted === "question" && options.question !== undefined
+					? questionPost(options.question, text, this.wire.features.has(QUESTION_FEATURE))
+					: undefined;
+			// #3538: what the agent wrote before its question is its own post, rendered like any
+			// answer, and carries the turn's activity and files; the question post that follows
+			// carries only the prompt and the card. With no such text, the question post carries
+			// them itself — never an "Attached:" stub beside a question (#3539 review).
+			const body =
+				asked === undefined
+					? (this.postText(entry, row, text, options.kind) ??
+						(attachments.length > 0 && entry.outcome !== "cancelled"
+							? `${ATTACHED_LINE} ${attachments.map((file) => file.name).join(", ")}`
+							: undefined))
+					: asked.answer;
+			const activity = activityFor(request.activity as never);
 			if (body !== undefined) {
-				const activity = activityFor(request.activity as never);
-				const post: PostInput = { text: body, ...(activity.length > 0 ? { activity } : {}) };
+				const post: PostInput = {
+					text: body,
+					...(activity.length > 0 ? { activity } : {}),
+					...(attachments.length > 0 ? { attachments } : {}),
+				};
 				if (this.wire.post(request.requestId, post).sent) posts += 1;
 			}
-			const outcome = row === "end_turn_text" && body === undefined ? "empty" : entry.outcome;
+			if (asked !== undefined) {
+				const post: PostInput =
+					body === undefined
+						? {
+								...asked.post,
+								...(activity.length > 0 ? { activity } : {}),
+								...(attachments.length > 0 ? { attachments } : {}),
+							}
+						: asked.post;
+				if (this.wire.post(request.requestId, post).sent) posts += 1;
+			}
+			const outcome =
+				row === "end_turn_text" && body === undefined
+					? "empty"
+					: entry.outcome === "empty" && posts > 0
+						? "answered"
+						: entry.outcome;
 			this.wire.done(
 				request.requestId,
 				outcome,

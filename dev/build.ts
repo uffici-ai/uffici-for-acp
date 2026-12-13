@@ -24,6 +24,8 @@ export const STEP_BUNDLES: Readonly<Record<string, string>> = {
 	"preflight.js": "preflight.ts",
 	"install.js": "install.ts",
 	"sandbox-check.js": "sandbox-check.ts",
+	"doctor.js": "doctor.ts",
+	"sign-in.js": "sign-in.ts",
 };
 
 /** The staged directory of `kind` under `out`. */
@@ -76,12 +78,15 @@ export async function buildAll(out = join(ROOT, "dist")): Promise<string[]> {
 		const sources: Record<string, string> = {
 			"uffici-plugin.json": join(pkg, "uffici-plugin.json"),
 			"NOTICE.txt": join(pkg, "NOTICE.txt"),
+			"SIGN-IN-NOTICE.txt": join(pkg, "SIGN-IN-NOTICE.txt"),
 			"package.json": join(pkg, "install", "package.json"),
 			"package-lock.json": join(pkg, "install", "package-lock.json"),
 			npmrc: join(pkg, "install", "npmrc"),
 			LICENSE: join(ROOT, "LICENSE"),
 			"THIRD-PARTY-NOTICES.txt": join(ROOT, "NOTICE"),
 			"README.md": join(ROOT, "README.md"),
+			// The sandbox's preparation, shipped so nobody fetches a script by hand (#3526).
+			"prepare-linux-sandbox.sh": join(ROOT, "dev", "prepare-linux-sandbox.sh"),
 		};
 		for (const name of ASSET_ENTRIES[kind] ?? []) {
 			if (name === "index.js" || name in STEP_BUNDLES) continue;

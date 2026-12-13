@@ -98,6 +98,7 @@ const BREAKS: readonly (readonly [string, ProbeRow | readonly ProbeRow[]])[] = [
 	["form:failure-500", "failures"],
 	["form:failure-cut-stream", "failures"],
 	["form:failure-unknown-model", "failures"],
+	["failure-idle", ["thread-status", "failure-closed"]],
 	["title-anyway", "title-call"],
 	["forget-history", "resume-carries-history"],
 	["delete-noop", "removed-is-gone"],

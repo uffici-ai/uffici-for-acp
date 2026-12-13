@@ -34,33 +34,132 @@ it in with. Uffici never reads, holds or passes that sign-in.
 
 ## What works today
 
-- The agent answers a conversation through the instance, with the default model.
+- The agent answers a conversation through the instance, with the model its settings
+  name.
 - A failed turn tells the person what went wrong in a plain sentence; the model's
   partial text is never posted as the agent's answer.
 - The agent's Uffici tools — the platform's built-in tools the organization allows
   for that agent — under the same permissions as for any agent.
+- Uffici's memory: before each answer the plugin recalls what the organization's
+  memory holds for the person's message, and the agent can recall, remember, forget
+  and look back on facts with its memory tools. The instance's own memory stays off.
+- Files: a conversation's files are fetched into its working folder before the
+  answer, and the agent can download others, save a file in Uffici Files and attach
+  up to 20 files to its reply. A file in a folder the instance keeps for its own
+  settings, repositories or credentials is never sent or received.
+- Questions: when the instance asks the person something, the agent posts the
+  question with its choices and ends its turn; the person's answer starts the next.
+- Clean-up: at start and every six hours the plugin asks Uffici, through the
+  companion, which of its conversations were deleted for good or no longer have the
+  agent. For each, it closes the session, removes the instance's session history and
+  then — through the companion, which asks Uffici again itself — the conversation's
+  working folder. A conversation in the Trash keeps both. Removing the history of one
+  conversation removes the instance's whole session history, so its other
+  conversations start a new session the next time they are answered, from their
+  history in Uffici. Every working folder on the machine is checked too, held or not.
+  `uffici doctor` reports the sessions held, the folders with no session whose
+  conversations Uffici has not recognized for 30 days (as of the last pass), the
+  sessions held for such conversations, and the last pass.
+- Settings: a person who manages agents sets the agent's model, its reasoning effort,
+  its web search, its network, extra folders its commands may read or change and its
+  approvals, on the agent's page in your Uffici portal. The instance applies a change when it restarts
+  between answers, and the page shows, per setting, whether it is in force on each
+  machine. `uffici doctor` lists every setting not at its default, and
+  `uffici doctor --reset-settings` clears the settings the machine kept.
+- Moving the agent to another organization removes the instance's sessions and the
+  working folders the companion created, and signs the instance out, the next time the
+  machine connects. `uffici uninstall` removes them too, with everything else the
+  companion created.
 
 Not yet:
 
-- **Settings from the portal.** There is no screen to change an agent's harness
-  settings yet, and the instance runs the defaults.
-- **Approvals.** Nothing asks a person before a command runs; a command that needs more
-  than its confinement is refused.
-- **Memory and files.** The plugin's own memory and file tools answer that they are
-  not available yet.
-- **Removing a deleted conversation's local session.** Its session and working folder
-  stay on the machine, in the companion's folder, until a person deletes them.
-- **Signing in through `uffici sign-in`.** You sign the instance in with Codex's own
-  command, run against the instance's home.
+- **Signing in through `uffici sign-in`.** Setup does not ask you to sign in yet, and
+  `uffici sign-in` does not do it: sign the instance in with Codex's own command, as
+  [Sign the instance in](#sign-the-instance-in) shows.
+
+## Approvals
+
+An agent's approvals setting is `never` by default: nothing asks a person before a
+command runs, and a command that needs more than its confinement is refused. When a
+person who manages agents sets it to ask, a command the instance
+wants to run outside its sandbox is sent to Uffici as an approval, the turn ends, and
+the agent tells the person it asked. Every other request the instance makes — a file
+edit outside the folder, a network host — is refused, and the turn ends. What a person
+should know before allowing a command:
+
+- Only a person who manages agents can allow a command, and only once.
+- The command is shown whole, as the instance's request carries it — never a shortened
+  title.
+- An allowed command runs with the full rights of the account the agent runs under. It
+  can use the network, read and change that account's files — including the sign-in
+  and Uffici key of every agent that runs under the same account — and run programs
+  the agent wrote.
+- A program the command starts can keep running after the agent restarts.
+- After an allowed command the plugin stops the instance and rebuilds its
+  configuration before anything else runs. What the command changed elsewhere is not
+  undone, and the instance's own files in its home — its conversation histories, its
+  sign-in, its databases — are never rebuilt.
+- The plugin lets the command run only when the instance asks for exactly the same
+  text again. Whether the model repeats an allowed command byte for byte is the
+  model's; the plugin cannot make it so. It has been tested on Linux only: on Ubuntu
+  24.04, in 10 runs of one kind of task — a short command writing one file beside the
+  conversation's folder — the instance asked every time, and its second request was
+  the same, byte for byte, every time (5 times after the instance restarted, 5 times
+  without). It has not been tested on macOS, nor with any other kind of task. When the
+  instance asks again with different text, a person is asked again.
+- An allowance not used within Uffici's window is gone, and the agent asks again. One
+  that was being used when its answer was lost, or when the plugin stopped, is spent.
+- The plugin keeps only the approvals' identifiers on the machine, never a command's
+  text, and never writes a command into its logs.
 
 ## Requirements
 
-- macOS on Apple silicon, or Ubuntu 24.04 on amd64. On Ubuntu, the sandbox needs
-  `dev/prepare-linux-sandbox.sh` run once as root.
-- Node.js 24 or later, and npm 11 or later.
+- macOS on Apple silicon, or Ubuntu 24.04 on amd64. Debian 13 on amd64 has also been
+  run, in an LXC container with nesting turned on. Linux on arm64 is not supported yet,
+  because it has not been validated. On Linux,
+  [prepare the sandbox](#prepare-the-sandbox-on-linux) once before you install.
+- Node.js 24 or later, and npm 11 or later, which comes with it. If you do not have
+  them, install Node.js the way you prefer: <https://nodejs.org/en/download>.
 - A direct connection to the public package registry, `registry.npmjs.org`: the
   install uses no proxy and no custom certificate.
 - The Uffici companion, which installs this plugin.
+- Room for it. On one Debian 13 machine the companion's service peaked at about
+  290 MiB of memory, and its folder, `~/.uffici`, with the instance and its pinned
+  Codex, took 464 MiB of disk. Those are one run's measurements, not a guarantee.
+
+### Prepare the sandbox on Linux
+
+On Linux the sandbox that confines the agent's commands cannot start until
+`prepare-linux-sandbox.sh` has been run once as root. It ships in the plugin's release
+archive, and its source is [dev/prepare-linux-sandbox.sh](dev/prepare-linux-sandbox.sh).
+It installs the `bubblewrap` package if it is missing. Where AppArmor restricts
+unprivileged user namespaces, as on Ubuntu 24.04, it also writes and loads the AppArmor
+profile `/etc/apparmor.d/bwrap`, which lets `/usr/bin/bwrap` create user namespaces; on
+Debian 13 nothing restricts them, and it installs bubblewrap only. Running it again
+changes nothing.
+
+Take it out of the latest release's archive, checked against the release's checksum list,
+read it if you like, and run it. The checksum catches a damaged download; it is not a
+signature check (setup checks the release's signature when it installs the plugin):
+
+```sh
+base=https://github.com/uffici-ai/uffici-for-acp/releases/latest/download
+curl -fsSLO "$base/uffici-for-acp-codex.tar.gz" && curl -fsSLO "$base/checksums.txt"
+sha256sum -c --ignore-missing checksums.txt
+tar -xzf uffici-for-acp-codex.tar.gz --strip-components=1 uffici-for-acp-codex/prepare-linux-sandbox.sh
+sudo sh prepare-linux-sandbox.sh
+```
+
+Then confirm as yourself, without `sudo`. This changes nothing, and prints `can start`
+or what is missing:
+
+```sh
+sh prepare-linux-sandbox.sh --check
+```
+
+In a Docker container, the sandbox starts only when the container was started with
+both `--security-opt seccomp=unconfined` and `--security-opt apparmor=unconfined`. In a
+Proxmox LXC container, turning on the container's nesting feature was enough.
 
 ## Install
 
@@ -82,6 +181,31 @@ sha256sum --check --ignore-missing checksums.txt
 
 A release whose tag has a hyphen (`-rc.1`, `-dev.4`) is a prerelease, for Uffici's
 own testing.
+
+The installer puts `uffici` in `~/.local/bin`. If that folder is not on your PATH, run
+it by its full path, for example `~/.local/bin/uffici doctor`. On Linux the companion
+runs as a systemd user service; setup turns on lingering for your user, so it keeps
+running after you log out. If setup says that was refused, run
+`sudo loginctl enable-linger "$USER"` once.
+
+### Sign the instance in
+
+Sign the instance in once, before it answers, as the user who ran the install command,
+in a terminal window:
+
+```sh
+uffici sign-in
+```
+
+It prints a notice, then asks how Codex signs in: a ChatGPT account in a browser on this
+machine (offered on macOS, at the machine's own desktop) or with a code entered in a browser on
+any device, an OpenAI API key, or a Codex access token — or skip. Each way runs the release's
+own Codex `login` inside the instance's home, never your own `~/.codex`. A key or token is
+read with echo off by a system tool and handed straight to Codex; no Uffici program reads
+it. `uffici sign-in --print-command` prints the commands, one per way, to run yourself.
+
+The sign-in stays in a file in the instance's `codex-home`, never in the system's
+keychain: every way names that store. Uffici never reads, holds or passes it. The account you sign in with is billed for what the instance's model uses.
 
 ## Build from source
 

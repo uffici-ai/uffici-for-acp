@@ -128,7 +128,15 @@ describe("the ACP calls", () => {
 			expect(
 				found.map((site) => site.fn),
 				method,
-			).toEqual(["openGuarded"]);
+			).toEqual(method === "session/new" ? ["openGuarded", "probeCatalog"] : ["openGuarded"]);
+		}
+		// #3605: the catalog probe is the one other `session/new` — behind the package's folder
+		// check, in its own folder, with no tool server, no prompt and never a conversation.
+		const probe = body("acp/client.ts", "probeCatalog");
+		expect(probe.indexOf("this.pkg.prepareFolder(")).toBeGreaterThan(0);
+		expect(probe.indexOf("this.pkg.prepareFolder(")).toBeLessThan(probe.indexOf('"session/new"'));
+		for (const absent of ["session/prompt", "attachTools", "this.open.set", "this.store."]) {
+			expect(probe, absent).not.toContain(absent);
 		}
 		const text = body("acp/client.ts", "openGuarded");
 		const prepare = text.indexOf("this.prepare(");
@@ -202,12 +210,13 @@ describe("the lifecycle", () => {
 	it("removes a session and clears the instance only as `whileStopped` work", () => {
 		const removals = sites(/\.removeSession\(/);
 		expect(removals.map((site) => site.fn)).toEqual(["removeOwed"]);
-		expect(sites(/\.clearInstance\(/)).toEqual([]);
-		const uses = sites(/this\.removeOwed\(/);
-		expect(uses.length).toBeGreaterThanOrEqual(2);
+		// #3427: the instance's clear has one caller, itself reached only as `whileStopped` work.
+		expect(sites(/\.clearInstance\(/).map((site) => site.fn)).toEqual(["runInstanceClear"]);
+		const uses = [...sites(/this\.removeOwed\(/), ...sites(/this\.runInstanceClear\(/)];
+		expect(uses.length).toBeGreaterThanOrEqual(5);
 		for (const use of uses) {
-			expect(use.text.slice(Math.max(0, use.offset - 40), use.offset)).toMatch(
-				/whileStopped: \(\) =>\s*$/,
+			expect(use.text.slice(Math.max(0, use.offset - 160), use.offset)).toMatch(
+				/whileStopped: (?:\(\) =>|async \(\) => \{)[^}]*$/,
 			);
 		}
 	});
@@ -275,5 +284,32 @@ describe("the session's instructions and the prompt's text (#3259)", () => {
 			if (file.path === "prompt/fence.ts") continue;
 			expect(file.text, file.path).not.toMatch(/["'`]uffici-(?:part|end):/);
 		}
+	});
+});
+
+describe("a failed turn's text (#3388 requirement 1)", () => {
+	it("is read in ONE place, and posted only once the classifier answered it is the model's own", () => {
+		const files = sources();
+		expect(files.length).toBeGreaterThan(10);
+		const readers = files.filter((file) => /\.chunks\.join\(/.test(file.text));
+		expect(readers.map((file) => file.path)).toEqual(["acp/turns.ts"]);
+		const turns = readers[0]?.text ?? "";
+		expect(turns.match(/\.chunks\.join\(/g)).toHaveLength(1);
+		const settle = turns.slice(turns.indexOf("private settle("), turns.indexOf("private finish("));
+		expect(settle).toContain("const raw = capture.chunks.join(");
+		// The raw text leaves settle only through `vetted()` — which answers "" for any
+		// failure kind — or after `failure !== null` returned the failure's row with no text.
+		// Every object settle RETURNS carries "" or vetted(), but for the one row after the gate;
+		// `text: raw,` is the classifier's own input.
+		const exits = [...settle.matchAll(/return \{[^;]*?text: ([^,}\s]+)/g)].map((m) => m[1]);
+		expect(exits.length).toBeGreaterThan(5);
+		for (const exit of exits) expect(['""', "vetted()", "raw"]).toContain(exit);
+		expect(exits.filter((exit) => exit === "raw")).toHaveLength(1);
+		const gate = settle.indexOf(
+			'if (failure !== null) return { row: FAILURE_ROWS[failure], text: ""',
+		);
+		expect(gate).toBeGreaterThan(-1);
+		expect(settle.lastIndexOf("text: raw }")).toBeGreaterThan(gate);
+		expect(settle).toMatch(/!== null\s*\?\s*""\s*:\s*raw/);
 	});
 });

@@ -29,6 +29,24 @@ export const UNCONFINED_PROGRAM = '#!/bin/sh\nshift 2\nexec "$@"\n';
  * whose real sandbox the test does not exercise.
  */
 export const CONFINING_PROGRAM = "#!/bin/sh\necho UFFICI_SANDBOX_STARTED\necho UFFICI_INSIDE_OK\n";
+/**
+ * A stand-in program that honours the configuration the way Linux's sandbox does
+ * (#3519): bubblewrap runs the program from inside the sandbox, so unless
+ * `$CODEX_HOME/config.toml` grants read to the program's own folder it fails with
+ * bubblewrap's own words on its standard error; granted, it reports a confining check.
+ */
+export const CONFIG_HONOURING_PROGRAM = [
+	"#!/bin/sh",
+	'dir=$(cd "$(dirname "$0")" && pwd -P)',
+	`line=$(printf '"%s" = "read"' "$dir")`,
+	'if ! grep -qF "$line" "$CODEX_HOME/config.toml" 2>/dev/null; then',
+	'  echo "bwrap: execvp $dir/codex: No such file or directory" >&2',
+	"  exit 1",
+	"fi",
+	"echo UFFICI_SANDBOX_STARTED",
+	"echo UFFICI_INSIDE_OK",
+	"",
+].join("\n");
 /** A stand-in program whose sandbox never starts. */
 export const BROKEN_PROGRAM = "#!/bin/sh\nexit 1\n";
 

@@ -18,7 +18,7 @@
 		"mock": "pnpm --filter @uffici-for-acp/codex run mock",
 		"mock:smoke": "pnpm --filter @uffici-for-acp/codex run mock:smoke",
 		"probe": "node packages/codex/dev/contract.ts",
-		"probe:fixture": "node packages/codex/dev/contract.ts --fixture && vitest run --config packages/codex/dev/probe/vitest.probe.config.ts",
+		"probe:fixture": "node packages/codex/dev/contract.ts --fixture && node packages/codex/dev/install-probe.ts && vitest run --config packages/codex/dev/probe/vitest.probe.config.ts",
 		"lock:codex": "cd packages/codex/install && npm install --package-lock-only --ignore-scripts --userconfig ./npmrc --globalconfig /dev/null --registry=https://registry.npmjs.org/ --no-audit --no-fund"
 	},
 	"devDependencies": {

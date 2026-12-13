@@ -68,3 +68,14 @@ export function classifyFailure(turn: TurnOutcome): FailureKind | null {
 	if (status === FAILURE_SHAPES.failedStatus && rateLimited(turn.infoUpdates)) return "quota";
 	return "model_error";
 }
+
+/**
+ * Whether an info update is the adapter's retry of a cut stream (#3388): it then resends
+ * the message in progress under the same `messageId`, and the core replaces its chunks.
+ * Read from the code alone, as the failure is.
+ */
+export function restartsMessage(update: unknown): boolean {
+	const error = codexMeta(update)?.error;
+	if (!isObject(error) || !isObject(error.codexErrorInfo)) return false;
+	return isObject(error.codexErrorInfo.responseStreamDisconnected);
+}

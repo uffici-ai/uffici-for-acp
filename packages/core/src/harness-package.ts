@@ -65,13 +65,27 @@ export type SandboxVerdict = "ok" | "cannot_start" | "does_not_confine";
  */
 export class InstanceNotReady extends Error {
 	readonly reason: NotReadyReason;
+	/**
+	 * Which part of the instance is at fault, as one word of the package's own closed
+	 * vocabulary (#3515): reported to the companion for `uffici doctor` and logged.
+	 * Never a file name, a path or a person's text.
+	 */
+	readonly detail: string | undefined;
 
-	constructor(reason: NotReadyReason, message = `the instance is not ready: ${reason}`) {
+	constructor(
+		reason: NotReadyReason,
+		message = `the instance is not ready: ${reason}`,
+		detail?: string,
+	) {
 		super(message);
 		this.name = "InstanceNotReady";
 		this.reason = reason;
+		this.detail = detail !== undefined && DETAIL_PATTERN.test(detail) ? detail : undefined;
 	}
 }
+
+/** The shape of a fault's detail, the wire's: one lower-case word. */
+export const DETAIL_PATTERN = /^[a-z][a-z_]{0,31}$/;
 
 // ─── What the members receive ───────────────────────────────────────────────
 
@@ -134,12 +148,24 @@ export interface SessionModeState {
 	readonly configOptions: AcpValue;
 }
 
+/** One model the adapter offers (#3605): its id and its reasoning efforts, in its order. */
+export interface CatalogModel {
+	readonly id: string;
+	readonly efforts: readonly string[];
+}
+
 /** A session, as a package's member sees it. */
 export interface HarnessSession {
 	readonly sessionId: string;
 	readonly modeState: SessionModeState;
 	/** A request to the adapter for THIS session only. */
 	send(method: string, params: Readonly<Record<string, AcpValue>>): Promise<AcpValue>;
+}
+
+/** What the core knows of the session a permission request arrived on. */
+export interface PermissionContext {
+	/** The session's working folder (absolute). */
+	readonly folder: string;
 }
 
 /** The conversation a session is opened for. */
@@ -206,6 +232,8 @@ export interface MappedQuestion {
 	readonly prompt: string;
 	readonly choices: readonly string[];
 	readonly multiSelect: boolean;
+	/** A form's other questions, each by its prompt: lines of the same post, never cards. */
+	readonly otherPrompts?: readonly string[];
 }
 
 /** A log entry on its way out, before the package's own redaction. */
@@ -222,6 +250,32 @@ export interface HarnessVersions {
 	 * without it, the hello carries no `harnessSupport`.
 	 */
 	readonly lockedHarness?: string;
+	/**
+	 * The model id the instance runs, from the settings in force, when the package can
+	 * name one: the hello's `instance.model` (#3432). Never a placeholder.
+	 */
+	readonly model?: string;
+}
+
+/**
+ * One setting the package's manifest declares (#3254): its key, its type, its
+ * default. The core reads a declaration generically (#3431): it names no setting.
+ */
+export interface SettingDeclaration {
+	readonly key: string;
+	/** `enum` and `pathList` are read; any other type takes only its default. */
+	readonly type: string;
+	/** An `enum`'s values. */
+	readonly values?: readonly string[];
+	/**
+	 * An `enum` whose values come from the harness's live catalog (#3605): any string
+	 * matching this pattern is a valid value here, and the package decides whether its
+	 * harness offers it (`not_offered`); `values` is then only the fallback list.
+	 */
+	readonly valuePattern?: RegExp;
+	/** A `pathList`'s bound, held to 8 whatever it says. */
+	readonly maxItems?: number;
+	readonly default: unknown;
 }
 
 // ─── What the running instance holds ───────────────────────────────────────
@@ -241,6 +295,19 @@ export interface SettingEntryInForce {
 	readonly index: number;
 	readonly state: EntryState;
 	readonly reason?: EntryReason;
+}
+
+/** One path-list entry `checkBeforePrompt` found changed: by key and saved index, never a path. */
+export interface ChangedEntry {
+	readonly key: string;
+	readonly index: number;
+	readonly reason: "missing" | "not_a_folder" | "moved";
+}
+
+/** `checkBeforePrompt`'s answer. */
+export interface PromptCheck {
+	readonly restart: boolean;
+	readonly changed?: readonly ChangedEntry[];
 }
 
 /** One key of the settings in force. */
@@ -290,6 +357,13 @@ export interface HarnessPackage {
 	/** The harness's and its adapter's versions. */
 	versions(instance: Instance): Promise<HarnessVersions>;
 	/**
+	 * The running adapter's own name and version, from its `initialize` answer's
+	 * `agentInfo` (empty when it sent none), at every start. Throwing `InstanceNotReady`
+	 * refuses the start: the adapter is stopped and the instance reported not ready.
+	 * Absent: any adapter is taken.
+	 */
+	adapterStarted?: (agent: { readonly name?: string; readonly version?: string }) => void;
+	/**
 	 * The package's own check of its home and machine, at every start and every
 	 * not-ready re-check: the closed kinds it found. Throws `InstanceNotReady` only for
 	 * what the next `start` cannot repair; it repairs nothing itself.
@@ -325,12 +399,17 @@ export interface HarnessPackage {
 
 	// Settings.
 
+	/** The manifest's own `settings` declaration (#3254): what a block is checked against. */
+	readonly settingsDeclaration: readonly SettingDeclaration[];
 	/** Checks a new block against the manifest's; writes no file, never touches the adapter. */
 	applySettings(instance: Instance, settings: Settings): Promise<void>;
 	/** What the running instance holds, per key; never `null`. */
 	settingsInForce(instance: Instance): SettingsInForce;
-	/** Before every prompt: whether what the configuration names changed since `start`. A throw is drift. */
-	checkBeforePrompt(instance: Instance): Promise<{ readonly restart: boolean }>;
+	/**
+	 * Before every prompt: whether what the configuration names changed since `start`, and
+	 * which path-list entries changed — by key and saved index, never a path. A throw is drift.
+	 */
+	checkBeforePrompt(instance: Instance): Promise<PromptCheck>;
 	/** After every open: brings the session's own options in line with the settings in force; never a mode. */
 	alignSession(session: HarnessSession): Promise<void>;
 	/** The platform's tools the core must not present to this instance's sessions. */
@@ -344,17 +423,41 @@ export interface HarnessPackage {
 	signInState(instance: Instance): Promise<SignInState>;
 	/** The model's context window, or a thrown "unavailable"; never an invented number. */
 	contextWindowTokens(instance: Instance): Promise<number>;
+	/**
+	 * The models the adapter offers, folded from a session answer (#3605): ids and effort
+	 * tokens only, in the adapter's order; `undefined` when the answer carries none. The
+	 * core calls it with every open's answer and reports what it returns. Absent: the
+	 * package reports no catalog.
+	 */
+	modelCatalog?: (answer: AcpValue) => readonly CatalogModel[] | undefined;
 
 	// Turns.
 
 	/** Once for every NEW session, after `confirmMode` and before its first prompt. */
 	beforeFirstPrompt(session: HarnessSession): Promise<void>;
-	/** Removes everything the harness keeps for that session, or throws stating it cannot. */
-	removeSession(sessionId: string): Promise<void>;
-	/** Called last by the core's turn end, after the cancel and the pending answers. */
-	stopTurn(session: HarnessSession): Promise<void>;
-	/** One of the seven permission kinds, the action's text, and the allow-once option. */
-	classifyPermissionRequest(request: PermissionRequest): ClassifiedPermission;
+	/**
+	 * Removes everything the harness keeps for that session, or throws stating it cannot.
+	 * Called only while the adapter is stopped, with the instance it runs in. A package
+	 * whose harness keeps sessions in a shared store removes the whole store and answers
+	 * `"store"` (#3427): every session of the instance is then gone, and the core opens
+	 * each conversation's next session fresh, from Uffici's transcript.
+	 */
+	removeSession(sessionId: string, instance: Instance): Promise<"store" | undefined | void>;
+	/**
+	 * Called last by the core's turn end, after the cancel and the pending answers.
+	 * Answering `"close"` asks the core to close the session once the turn's prompt has
+	 * ended — for a harness that lets a command outlive the cancel; the next brief opens
+	 * it again (#3388).
+	 */
+	stopTurn(session: HarnessSession): Promise<"close" | undefined | void>;
+	/**
+	 * One of the seven permission kinds, the action's text, and the allow-once option.
+	 * `context` names the session's working folder, when the core knows it.
+	 */
+	classifyPermissionRequest(
+		request: PermissionRequest,
+		context?: PermissionContext,
+	): ClassifiedPermission;
 	/** End the turn, or decline this one request once and let the turn go on. */
 	answerUnexpectedRequest(
 		request: PermissionRequest,
@@ -362,6 +465,17 @@ export interface HarnessPackage {
 	): UnexpectedRequestAnswer;
 	/** A failure kind, or `null` only when the text is the model's own answer: fails closed. */
 	classifyFailure(turn: TurnOutcome): FailureKind | null;
+	/**
+	 * Whether a `session_info_update` says the harness retries the stream and resends the
+	 * message in progress under its `messageId`: the resent chunks then replace the earlier
+	 * ones, so each is posted once (#3388). Absent: no update does.
+	 *
+	 * Precondition: the harness names every message (`messageId` on each chunk). A resent
+	 * chunk with no `messageId` cannot be matched to the message it replaces, so it is
+	 * appended and the text is posted twice; a package returns `true` only for a harness
+	 * that names its messages.
+	 */
+	restartsMessage?: (update: AcpValue) => boolean;
 	/** The ONE classifier of a harness's own tool call; `null` for anything else. */
 	activityKind(
 		update: ToolCallUpdate,
@@ -390,6 +504,7 @@ export const PACKAGE_MEMBERS = [
 	"layoutHome",
 	"disableOwnMemory",
 	"versions",
+	"adapterStarted",
 	"detectDrift",
 	"doctorChecks",
 	"sandboxCheck",
@@ -399,6 +514,7 @@ export const PACKAGE_MEMBERS = [
 	"reservedFolderNames",
 	"prepareFolder",
 	"ignoredNotifications",
+	"settingsDeclaration",
 	"applySettings",
 	"settingsInForce",
 	"checkBeforePrompt",
@@ -407,12 +523,14 @@ export const PACKAGE_MEMBERS = [
 	"turnLimitMs",
 	"signInState",
 	"contextWindowTokens",
+	"modelCatalog",
 	"beforeFirstPrompt",
 	"removeSession",
 	"stopTurn",
 	"classifyPermissionRequest",
 	"answerUnexpectedRequest",
 	"classifyFailure",
+	"restartsMessage",
 	"activityKind",
 	"limitsHint",
 	"reservedPromptPrefixes",

@@ -14,6 +14,30 @@
  * token above all) can reach an error.
  */
 
+import approvalsClaimRequestOp from "./v1/ops/approvals.claim.request.schema.json" with {
+	type: "json",
+};
+import approvalsClaimResultOp from "./v1/ops/approvals.claim.result.schema.json" with {
+	type: "json",
+};
+import approvalsOpenRequestOp from "./v1/ops/approvals.open.request.schema.json" with {
+	type: "json",
+};
+import approvalsOpenResultOp from "./v1/ops/approvals.open.result.schema.json" with {
+	type: "json",
+};
+import approvalsReadRequestOp from "./v1/ops/approvals.read.request.schema.json" with {
+	type: "json",
+};
+import approvalsReadResultOp from "./v1/ops/approvals.read.result.schema.json" with {
+	type: "json",
+};
+import conversationsStatusRequestOp from "./v1/ops/conversations.status.request.schema.json" with {
+	type: "json",
+};
+import conversationsStatusResultOp from "./v1/ops/conversations.status.result.schema.json" with {
+	type: "json",
+};
 import filesDownloadRequestOp from "./v1/ops/files.download.request.schema.json" with {
 	type: "json",
 };
@@ -22,8 +46,20 @@ import filesDownloadResultOp from "./v1/ops/files.download.result.schema.json" w
 };
 import filesFolderRequestOp from "./v1/ops/files.folder.request.schema.json" with { type: "json" };
 import filesFolderResultOp from "./v1/ops/files.folder.result.schema.json" with { type: "json" };
+import filesRemoveFolderRequestOp from "./v1/ops/files.remove_folder.request.schema.json" with {
+	type: "json",
+};
+import filesRemoveFolderResultOp from "./v1/ops/files.remove_folder.result.schema.json" with {
+	type: "json",
+};
 import filesUploadRequestOp from "./v1/ops/files.upload.request.schema.json" with { type: "json" };
 import filesUploadResultOp from "./v1/ops/files.upload.result.schema.json" with { type: "json" };
+import instanceReportRequestOp from "./v1/ops/instance.report.request.schema.json" with {
+	type: "json",
+};
+import instanceReportResultOp from "./v1/ops/instance.report.result.schema.json" with {
+	type: "json",
+};
 import logsPushRequestOp from "./v1/ops/logs.push.request.schema.json" with { type: "json" };
 import logsPushResultOp from "./v1/ops/logs.push.result.schema.json" with { type: "json" };
 import memoryForgetRequestOp from "./v1/ops/memory.forget.request.schema.json" with {
@@ -65,8 +101,10 @@ import helloFrame from "./v1/schema/hello.schema.json" with { type: "json" };
 import openerFrame from "./v1/schema/opener.schema.json" with { type: "json" };
 import postFrame from "./v1/schema/post.schema.json" with { type: "json" };
 import readyFrame from "./v1/schema/ready.schema.json" with { type: "json" };
+import refreshFrame from "./v1/schema/refresh.schema.json" with { type: "json" };
 import releaseFrame from "./v1/schema/release.schema.json" with { type: "json" };
 import resultFrame from "./v1/schema/result.schema.json" with { type: "json" };
+import settingsFrame from "./v1/schema/settings.schema.json" with { type: "json" };
 
 const FRAME_DOCUMENTS = [
 	ackFrame,
@@ -80,17 +118,31 @@ const FRAME_DOCUMENTS = [
 	openerFrame,
 	postFrame,
 	readyFrame,
+	refreshFrame,
 	releaseFrame,
 	resultFrame,
+	settingsFrame,
 ];
 
 const OP_DOCUMENTS = {
+	"approvals.claim.request": approvalsClaimRequestOp,
+	"approvals.claim.result": approvalsClaimResultOp,
+	"approvals.open.request": approvalsOpenRequestOp,
+	"approvals.open.result": approvalsOpenResultOp,
+	"approvals.read.request": approvalsReadRequestOp,
+	"approvals.read.result": approvalsReadResultOp,
+	"conversations.status.request": conversationsStatusRequestOp,
+	"conversations.status.result": conversationsStatusResultOp,
 	"files.download.request": filesDownloadRequestOp,
 	"files.download.result": filesDownloadResultOp,
 	"files.folder.request": filesFolderRequestOp,
 	"files.folder.result": filesFolderResultOp,
+	"files.remove_folder.request": filesRemoveFolderRequestOp,
+	"files.remove_folder.result": filesRemoveFolderResultOp,
 	"files.upload.request": filesUploadRequestOp,
 	"files.upload.result": filesUploadResultOp,
+	"instance.report.request": instanceReportRequestOp,
+	"instance.report.result": instanceReportResultOp,
 	"logs.push.request": logsPushRequestOp,
 	"logs.push.result": logsPushResultOp,
 	"memory.forget.request": memoryForgetRequestOp,
@@ -123,6 +175,8 @@ export const APPLIED_KEYWORDS = [
 	"properties",
 	"required",
 	"additionalProperties",
+	"maxProperties",
+	"propertyNames",
 	"items",
 	"minItems",
 	"maxItems",
@@ -217,7 +271,11 @@ export function unknownKeywords(): string[] {
 				for (const sub of Object.values(value as Record<string, unknown>)) walk(sub);
 			} else if (["oneOf", "anyOf", "allOf"].includes(keyword)) {
 				for (const sub of value as unknown[]) walk(sub);
-			} else if (["items", "not", "if", "then", "else", "additionalProperties"].includes(keyword)) {
+			} else if (
+				["items", "not", "if", "then", "else", "additionalProperties", "propertyNames"].includes(
+					keyword,
+				)
+			) {
 				walk(value);
 			}
 		}
@@ -385,6 +443,15 @@ function validObject(
 	if (
 		Array.isArray(s.required) &&
 		!s.required.every((key) => Object.hasOwn(value, key as string))
+	) {
+		return false;
+	}
+	if (typeof s.maxProperties === "number" && Object.keys(value).length > s.maxProperties) {
+		return false;
+	}
+	if (
+		s.propertyNames !== undefined &&
+		!Object.keys(value).every((key) => valid(s.propertyNames as Schema, key, root))
 	) {
 		return false;
 	}

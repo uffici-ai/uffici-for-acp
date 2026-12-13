@@ -317,44 +317,6 @@ describe("the protocol's edges", () => {
 		expect(rig.agent.answers().map((answer) => answer.result)).toContainEqual({ action: "cancel" });
 	});
 
-	it("advertises the form elicitation only with a handler, and hands it a form", async () => {
-		const asked: unknown[] = [];
-		rig = await AcpRig.start({
-			client: {
-				questionHandler: async (_session, elicitation) => {
-					asked.push(elicitation);
-					return { action: "accept", content: { a: 1 } };
-				},
-			},
-		});
-		const initialize = rig.agent.calls("initialize")[0]?.params as Record<string, unknown>;
-		expect(initialize.clientCapabilities).toEqual({ elicitation: { form: {} } });
-		await rig.agent.behave("session/prompt", {
-			steps: [
-				{
-					request: {
-						method: "elicitation/create",
-						params: { sessionId: "$SID", mode: "form", message: "q" },
-					},
-				},
-				{
-					request: {
-						method: "elicitation/create",
-						params: { sessionId: "$SID", mode: "url", url: "x" },
-					},
-				},
-				chunk("done"),
-			],
-		});
-		await rig.brief("r1");
-		await rig.closed("r1");
-		expect(asked).toHaveLength(1);
-		expect(rig.agent.answers().map((answer) => answer.result)).toEqual([
-			{ action: "accept", content: { a: 1 } },
-			{ action: "cancel" },
-		]);
-	});
-
 	it("drops an unknown notification and answers an unknown request, never carrying its parameters", async () => {
 		rig = await AcpRig.start();
 		const current = rig;

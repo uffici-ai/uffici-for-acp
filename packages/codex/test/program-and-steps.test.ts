@@ -4,14 +4,33 @@
  * program is a stand-in shell script; the real check is the probe's.
  */
 
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+	chmodSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
-import type { HarnessSession } from "@uffici-for-acp/core";
+import { type HarnessSession, InstanceNotReady } from "@uffici-for-acp/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { FIXED_MODE } from "../src/config.ts";
-import { DRIFT_FILE, homePaths, layoutHome, readRecordedDrift } from "../src/home.ts";
+import {
+	DRIFT_FILE,
+	detectDrift,
+	homePaths,
+	layoutHome,
+	readRecordedDrift,
+	SET_ASIDE_DIR,
+	setAsideUnknown,
+} from "../src/home.ts";
 import { createCodexPackage, MAX_OPEN_SESSIONS } from "../src/index.ts";
 import { POLICY_DIR } from "../src/policy.ts";
 import {
@@ -34,8 +53,10 @@ import {
 	READ_DATA_DIR,
 	SANDBOX_SENTENCES,
 	START_MARKER,
+	STDERR_TAIL_CHARS,
 	sandboxCheck,
 	sandboxVerdict,
+	stderrTail,
 } from "../src/sandbox-check.ts";
 import {
 	INSTALL_EXIT,
@@ -48,11 +69,18 @@ import {
 import { findOnPath } from "../src/steps/path.ts";
 import { BWRAP_PROBE_ARGS, PREFLIGHT_EXIT, preflight } from "../src/steps/preflight.ts";
 import {
+	CHECK_CODEX_HOME_PREFIX,
 	SANDBOX_CHECK_EXIT,
 	sandboxCheckMain,
 	sandboxCheckStep,
 } from "../src/steps/sandbox-check.ts";
-import { BROKEN_PROGRAM, makeRig, type Rig, rigOptions } from "./support/plugin-dir.ts";
+import {
+	BROKEN_PROGRAM,
+	CONFIG_HONOURING_PROGRAM,
+	makeRig,
+	type Rig,
+	rigOptions,
+} from "./support/plugin-dir.ts";
 
 const rigs: Rig[] = [];
 async function rig(options: Parameters<typeof makeRig>[0] = {}): Promise<Rig> {
@@ -372,9 +400,148 @@ describe("the sandbox-check step", () => {
 		expect(SANDBOX_CHECK_EXIT).toEqual({ ok: 0, cannot_start: 21, does_not_confine: 22 });
 		expect(seen[0]).toMatchObject({
 			instanceHome: made.instance.home,
-			codexHome: homePaths(made.instance).codexHome,
 			path: "/usr/bin",
 		});
+		// A throwaway Codex home inside the instance home, never the live one, gone afterwards.
+		const { codexHome } = seen[0] as { codexHome: string };
+		expect(codexHome).not.toBe(homePaths(made.instance).codexHome);
+		expect(codexHome.startsWith(join(made.instance.home, CHECK_CODEX_HOME_PREFIX))).toBe(true);
+		expect(existsSync(codexHome)).toBe(false);
+	});
+});
+
+describe("an install over a home a previous version configured (#3519)", () => {
+	/** Version B of the plugin beside the rig's version A, holding the same program. */
+	function versionB(made: Rig): string {
+		const pluginB = join(dirname(made.pluginDir), "2.0.0");
+		cpSync(made.pluginDir, pluginB, { recursive: true });
+		return pluginB;
+	}
+
+	it("the stand-in program refuses a configuration naming another version's folder, as bubblewrap does", async () => {
+		const made = await rig({ system: "linux", arch: "x64", program: CONFIG_HONOURING_PROGRAM });
+		layoutHome(made.instance, rigOptions(made));
+		const pluginB = versionB(made);
+		const live = { ...sandboxInput(made) };
+		expect(await sandboxCheck(live)).toBe("ok");
+		const said: string[] = [];
+		expect(
+			await sandboxCheck({
+				...live,
+				program: programPath(pluginB, "linux", "x64"),
+				onStderr: (tail) => said.push(tail),
+			}),
+		).toBe("cannot_start");
+		expect(said).toEqual([expect.stringContaining("bwrap: execvp")]);
+	});
+
+	it("version B's install step passes over version A's home, and leaves the live configuration as it was", async () => {
+		const made = await rig({ system: "linux", arch: "x64", program: CONFIG_HONOURING_PROGRAM });
+		layoutHome(made.instance, rigOptions(made));
+		const { configFile } = homePaths(made.instance);
+		const before = readFileSync(configFile, "utf8");
+		expect(before).toContain(join(made.pluginDir, "node_modules"));
+		const printed: string[] = [];
+		const code = await sandboxCheckStep({
+			pluginDir: versionB(made),
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			system: "linux",
+			arch: "x64",
+			print: (line) => printed.push(line),
+		});
+		expect({ code, printed }).toEqual({ code: 0, printed: [] });
+		expect(readFileSync(configFile, "utf8")).toBe(before);
+		expect(readdirSync(made.instance.home).sort()).toEqual(["NOTICE.txt", "codex-home", "os-home"]);
+	});
+
+	it("a check that cannot start prints what the program said, on one bounded line, and moves nothing", async () => {
+		const made = await rig({
+			program: `#!/bin/sh\nprintf 'first line\\n\\033[2Jsecond %s' "$(printf 'x%.0s' $(seq 1 600))" >&2\nexit 1\n`,
+		});
+		layoutHome(made.instance, rigOptions(made));
+		const { codexHome } = homePaths(made.instance);
+		writeFileSync(join(codexHome, "surprise.toml"), "x");
+		const printed: string[] = [];
+		const code = await sandboxCheckStep({
+			pluginDir: made.pluginDir,
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			system: made.system,
+			arch: made.arch,
+			print: (line) => printed.push(line),
+		});
+		expect(code).toBe(SANDBOX_CHECK_EXIT.cannot_start);
+		expect(printed).toHaveLength(1);
+		expect(printed[0]).toMatch(/^The sandbox program said: …x+$/);
+		expect([...(printed[0] ?? "")].every((ch) => (ch.codePointAt(0) ?? 0) >= 0x20)).toBe(true);
+		expect(printed[0]?.length).toBeLessThanOrEqual(
+			"The sandbox program said: ".length + STDERR_TAIL_CHARS,
+		);
+		expect(existsSync(join(codexHome, "surprise.toml"))).toBe(true);
+	});
+
+	it("flattens and bounds the program's words", () => {
+		expect(stderrTail("a\n\tb\u001b[2Jc  ")).toBe("a b [2Jc");
+		expect(stderrTail("")).toBe("");
+		expect(stderrTail("y".repeat(1000))).toHaveLength(STDERR_TAIL_CHARS);
+	});
+});
+
+describe("setup's repair of a home holding what it did not put there (#3515)", () => {
+	it("moves each unknown name aside after a passing check, says so, and the next start passes", async () => {
+		const made = await rig();
+		const options = rigOptions(made);
+		layoutHome(made.instance, options);
+		const { codexHome } = homePaths(made.instance);
+		writeFileSync(join(codexHome, "surprise.toml"), "kept");
+		mkdirSync(join(codexHome, "new-cache"));
+		writeFileSync(join(codexHome, "auth.json"), "signed in");
+		await expect(detectDrift(made.instance, options)).rejects.toMatchObject({ reason: "drift" });
+		const printed: string[] = [];
+		const code = await sandboxCheckStep({
+			pluginDir: made.pluginDir,
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			check: async () => "ok",
+			print: (line) => printed.push(line),
+		});
+		expect(code).toBe(0);
+		expect(printed).toHaveLength(2);
+		expect(printed[0]).toContain('"new-cache"');
+		expect(printed[1]).toContain('"surprise.toml"');
+		expect(existsSync(join(codexHome, "surprise.toml"))).toBe(false);
+		expect(readFileSync(join(codexHome, "auth.json"), "utf8")).toBe("signed in");
+		const [stamp] = readdirSync(join(made.instance.dataDir, SET_ASIDE_DIR));
+		expect(
+			readFileSync(
+				join(made.instance.dataDir, SET_ASIDE_DIR, String(stamp), "surprise.toml"),
+				"utf8",
+			),
+		).toBe("kept");
+		expect(await detectDrift(made.instance, options)).toEqual([]);
+		expect(setAsideUnknown(made.instance)).toEqual({ moved: [], stuck: [] });
+	});
+
+	it("says which entry it could not move, and where, instead of staying silent (#3515 review)", async () => {
+		const made = await rig();
+		layoutHome(made.instance, rigOptions(made));
+		const { codexHome } = homePaths(made.instance);
+		writeFileSync(join(codexHome, "surprise.toml"), "x");
+		const printed: string[] = [];
+		await sandboxCheckStep({
+			pluginDir: made.pluginDir,
+			instanceHome: made.instance.home,
+			dataDir: made.instance.dataDir,
+			check: async () => "ok",
+			print: (line) => printed.push(line),
+			move: () => {
+				throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+			},
+		});
+		expect(printed).toEqual([expect.stringContaining('Could not move "surprise.toml"')]);
+		expect(printed[0]).toContain(codexHome);
+		expect(existsSync(join(codexHome, "surprise.toml"))).toBe(true);
 	});
 });
 
@@ -405,16 +572,17 @@ describe("the package's members", () => {
 			harness: "0.172.0",
 			adapter: "2.13.0",
 			lockedHarness: "0.172.0",
+			model: "gpt-6.2-sol",
 		});
 		expect(await pkg.confirmMode(session("agent"))).toEqual({ confirmed: false });
 		const folder = join(made.root, "conversation");
 		mkdirSync(join(folder, ".git"), { recursive: true });
+		const before = readRecordedDrift(made.instance.dataDir);
+		expect(before.map((entry) => entry.kind)).toEqual(["mode"]);
 		expect(await pkg.prepareFolder(folder)).toEqual({ removed: 1 });
 		expect(await pkg.prepareFolder(folder)).toEqual({ removed: 0 });
-		expect(readRecordedDrift(made.instance.dataDir).map((entry) => entry.kind)).toEqual([
-			"mode",
-			"folder_reserved",
-		]);
+		// #3636: a removed reserved name is the control working, never recorded as drift.
+		expect(readRecordedDrift(made.instance.dataDir)).toEqual(before);
 		expect(await pkg.sandboxCheck(made.instance)).toBe("does_not_confine");
 		await pkg.disableOwnMemory(made.instance);
 		expect(pkg.maxOpenSessions).toBe(MAX_OPEN_SESSIONS);
@@ -425,6 +593,63 @@ describe("the package's members", () => {
 			cwd: folder,
 		});
 		expect(readFileSync(join(made.instance.home, "NOTICE.txt"), "utf8")).toBe("the notice\n");
+	});
+
+	it("keeps a folder's top-level AGENTS.md: the agent may have written it (#3261 requirement 19, amended)", async () => {
+		const made = await rig();
+		const pkg = createCodexPackage(rigOptions(made));
+		const folder = join(made.root, "conversation");
+		mkdirSync(join(folder, ".git"), { recursive: true });
+		for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
+			writeFileSync(join(folder, name), "the project's instructions\n");
+		}
+		expect(await pkg.prepareFolder(folder)).toEqual({ removed: 1 });
+		for (const name of ["AGENTS.md", "AGENTS.override.md"]) {
+			expect(readFileSync(join(folder, name), "utf8")).toBe("the project's instructions\n");
+		}
+	});
+
+	it("runs the same confinement check with the development seam set (#3261 requirement 7)", async () => {
+		const records: string[] = [];
+		for (const seam of [undefined, "http://127.0.0.1:9/v1"]) {
+			const out = join(mkdtempSync(join(tmpdir(), "seam-")), "record");
+			const made = await rig({
+				program: `#!/bin/sh\nprintf '%s|%s|%s' "$ACP_DEV_MODEL_BASE_URL" "$1" "$2" > '${out}'\nexit 1\n`,
+			});
+			const env: Record<string, string> = { PATH: "/usr/bin:/bin" };
+			if (seam !== undefined) env.ACP_DEV_MODEL_BASE_URL = seam;
+			const pkg = createCodexPackage(rigOptions(made, { env }));
+			await pkg.layoutHome(made.instance);
+			expect(await pkg.sandboxCheck(made.instance)).toBe("cannot_start");
+			records.push(readFileSync(out, "utf8"));
+			rmSync(dirname(out), { recursive: true, force: true });
+		}
+		expect(records[0]).toBe("|sandbox|--");
+		expect(records[1]).toBe(records[0]);
+	});
+
+	it("takes only the locked adapter, and reports the one that answered (#3261 requirement 18)", async () => {
+		const made = await rig();
+		const pkg = createCodexPackage(rigOptions(made));
+		pkg.adapterStarted({ name: "@agentclientprotocol/codex-acp", version: "2.13.0" });
+		expect((await pkg.versions(made.instance)).adapter).toBe("2.13.0");
+		for (const version of ["2.13.1", undefined]) {
+			let thrown: unknown;
+			try {
+				pkg.adapterStarted(version === undefined ? {} : { version });
+			} catch (error) {
+				thrown = error;
+			}
+			expect(thrown).toBeInstanceOf(InstanceNotReady);
+			expect(thrown).toMatchObject({ reason: "drift", detail: "adapter_version" });
+		}
+		expect(() => pkg.adapterStarted({ version: "2.13.1" })).toThrow(InstanceNotReady);
+		expect((await pkg.versions(made.instance)).adapter).toBe("2.13.1");
+		// An unreadable install manifest is a closed reason too, never an unnamed failure.
+		writeFileSync(join(made.pluginDir, "package.json"), "not json");
+		expect(() => pkg.adapterStarted({ version: "2.13.0" })).toThrow(
+			expect.objectContaining({ reason: "drift", detail: "program_changed" }),
+		);
 	});
 
 	it("reports the locked program as running when the installed one cannot be read", async () => {
