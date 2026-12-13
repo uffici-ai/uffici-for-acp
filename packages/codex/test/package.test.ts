@@ -35,6 +35,7 @@ const IMPLEMENTED: readonly string[] = [
 	"reservedFolderNames",
 	"prepareFolder",
 	"removeSession",
+	"clearInstance",
 	"withheldPlatformTools",
 	"settingsDeclaration",
 	"applySettings",

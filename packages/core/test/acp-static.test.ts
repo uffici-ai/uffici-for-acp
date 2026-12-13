@@ -210,12 +210,13 @@ describe("the lifecycle", () => {
 	it("removes a session and clears the instance only as `whileStopped` work", () => {
 		const removals = sites(/\.removeSession\(/);
 		expect(removals.map((site) => site.fn)).toEqual(["removeOwed"]);
-		expect(sites(/\.clearInstance\(/)).toEqual([]);
-		const uses = sites(/this\.removeOwed\(/);
-		expect(uses.length).toBeGreaterThanOrEqual(2);
+		// #3427: the instance's clear has one caller, itself reached only as `whileStopped` work.
+		expect(sites(/\.clearInstance\(/).map((site) => site.fn)).toEqual(["runInstanceClear"]);
+		const uses = [...sites(/this\.removeOwed\(/), ...sites(/this\.runInstanceClear\(/)];
+		expect(uses.length).toBeGreaterThanOrEqual(5);
 		for (const use of uses) {
-			expect(use.text.slice(Math.max(0, use.offset - 40), use.offset)).toMatch(
-				/whileStopped: \(\) =>\s*$/,
+			expect(use.text.slice(Math.max(0, use.offset - 160), use.offset)).toMatch(
+				/whileStopped: (?:\(\) =>|async \(\) => \{)[^}]*$/,
 			);
 		}
 	});

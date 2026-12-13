@@ -315,14 +315,22 @@ export class AcpClient {
 
 	// ─── Boot and shutdown ──────────────────────────────────────────────────
 
-	/** At start, after the hello: the owed removals, then the start checks; `ready` only when they pass. */
+	/** At start, after the hello: an owed instance clear, the owed removals, then the start checks; `ready` only when they pass. */
 	async boot(): Promise<StartResult> {
 		this.armTimers();
 		const removed: string[] = [];
 		const owed = this.store.owed().length > 0;
+		const clear = this.instanceClear !== undefined;
 		const result = await this.restartAdapter({
 			boundMs: this.pkg.turnLimitMs(),
-			...(owed ? { whileStopped: () => this.removeOwed(removed) } : {}),
+			...(owed || clear
+				? {
+						whileStopped: async () => {
+							await this.runInstanceClear();
+							if (this.store.owed().length > 0) await this.removeOwed(removed);
+						},
+					}
+				: {}),
 		});
 		this.settleRemovals(result, removed);
 		return result;
@@ -440,6 +448,9 @@ export class AcpClient {
 	private everReady = false;
 
 	private async startChecks(): Promise<CheckResult> {
+		// 🔴 #3427: never a start while the instance still holds another organization's
+		// sessions and sign-in: the clear is retried at the next stop.
+		if (this.instanceClear !== undefined) return { ok: false, reason: "drift" };
 		const instance = this.instance();
 		const layout = await runCheck(() => this.pkg.layoutHome(instance), "home");
 		if (!layout.ok) return layout;
@@ -773,6 +784,53 @@ export class AcpClient {
 		}
 	}
 
+	// ─── The organization change (#3427 requirements 13, 14) ────────────────
+
+	/** The instance clear owed after the agent moved organization, and who hears it done. */
+	private instanceClear: { readonly onCleared: (sessions: number) => void } | undefined;
+
+	/** Whether an instance clear is owed: no brief is answered and no adapter started meanwhile. */
+	get instanceClearOwed(): boolean {
+		return this.instanceClear !== undefined;
+	}
+
+	/**
+	 * Owes the instance's clear: every harness session it keeps and its sign-in. It runs
+	 * only while the adapter is stopped — at the boot's stop, or {@link clearInstanceNow}'s
+	 * — and `onCleared` hears the count of sessions forgotten once it succeeded.
+	 */
+	oweInstanceClear(onCleared: (sessions: number) => void): void {
+		this.instanceClear = { onCleared };
+	}
+
+	/** Runs an owed clear now, in one restart's stopped window (the only place it runs). */
+	clearInstanceNow(): Promise<StartResult> {
+		return this.restartAdapter({
+			boundMs: this.pkg.turnLimitMs(),
+			whileStopped: () => this.runInstanceClear(),
+		});
+	}
+
+	/** The clear itself, a `whileStopped` callback; a failure keeps it owed and never throws. */
+	private async runInstanceClear(): Promise<void> {
+		const owed = this.instanceClear;
+		if (owed === undefined) return;
+		try {
+			await this.pkg.clearInstance(this.instance());
+		} catch (thrown) {
+			this.log.warn("reconcile.instance_clear_failed", {
+				event: "reconcile.instance_clear_failed",
+				errorName: thrown instanceof Error ? thrown.name : "unknown",
+			});
+			return;
+		}
+		const sessions = this.store.all().length;
+		this.store.forgetSessions();
+		for (const sessionId of this.store.owed()) this.store.removed(sessionId);
+		this.instanceClear = undefined;
+		owed.onCleared(sessions);
+	}
+
 	/** Set by a removal that took the whole store, until the restart settles it. */
 	private wholeStoreRemoved = false;
 
@@ -801,7 +859,13 @@ export class AcpClient {
 
 	private async recheck(): Promise<CheckResult> {
 		if (!this.adapterRunning && !this.restarting) {
-			const result = await this.restartAdapter({ boundMs: this.pkg.turnLimitMs() });
+			const result = await this.restartAdapter({
+				boundMs: this.pkg.turnLimitMs(),
+				// #3427: an instance clear that failed is tried again in the same stop.
+				...(this.instanceClear === undefined
+					? {}
+					: { whileStopped: () => this.runInstanceClear() }),
+			});
 			return result.started
 				? { ok: true }
 				: result.reason === undefined

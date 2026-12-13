@@ -37,6 +37,7 @@ import type {
 import { openLocalLog } from "./log/local-file.ts";
 import { registerMemoryTools } from "./memory/tools.ts";
 import { questionHandlerFor } from "./questions.ts";
+import { organizationChange, writeInstanceOrganization } from "./sessions/organization.ts";
 import { RECONCILE_INTERVAL_MS, Reconciler } from "./sessions/reconcile.ts";
 import { SessionStore } from "./sessions/store.ts";
 import {
@@ -314,6 +315,40 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 	wire.onBrief(() => report());
 	wire.onGreeted((hello) => {
 		facts = machineFactsOf(hello);
+		// #3427 requirement 13: the agent moved to another organization. The clear runs in
+		// the boot's stopped window, or a restart's once booted; the new id is recorded
+		// only after it succeeded, so a failure is tried again at every hello and recheck.
+		const organization = organizationChange(instance.dataDir, hello);
+		// A record that cannot be written is heard, never thrown out of the hello: the
+		// first is tried again at the next hello; after a clear, the next hello finds the
+		// old id and clears an instance already clear.
+		const recordOrganization = (failed: string, organizationId: string): boolean => {
+			try {
+				writeInstanceOrganization(instance.dataDir, organizationId);
+				return true;
+			} catch (error) {
+				wire.log.warn(failed, {
+					event: failed,
+					errorName: error instanceof Error ? error.name : "unknown",
+				});
+				return false;
+			}
+		};
+		if (organization.kind === "first") {
+			recordOrganization("reconcile.organization_record_failed", organization.organizationId);
+		} else if (organization.kind === "changed") {
+			client.oweInstanceClear((sessions) => {
+				if (
+					!recordOrganization("reconcile.organization_change_failed", organization.organizationId)
+				)
+					return;
+				wire.log.info("reconcile.instance_cleared", {
+					event: "reconcile.instance_cleared",
+					sessions,
+				});
+			});
+			if (booted) void client.clearInstanceNow().finally(() => report());
+		}
 		if (booted) {
 			if (wire.features.has(SETTINGS_BLOCK_FEATURE)) {
 				settings.companionOutdated = false;

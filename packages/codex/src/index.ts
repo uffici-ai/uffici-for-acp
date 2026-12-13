@@ -69,6 +69,7 @@ import {
 	userHomeOf,
 	withAcceptedFolders,
 } from "./settings.ts";
+import { clearInstance, type SignOutRunner, signInState } from "./sign-out.ts";
 import { setSessionTitle } from "./title.ts";
 
 /** The harness kind: the manifest's `harness` and the hello's. */
@@ -94,7 +95,7 @@ function notYet(member: string): never {
 }
 
 /** The package for a plugin directory and an environment: the bundle's own, or a test's. */
-export function createCodexPackage(options: HomeOptions) {
+export function createCodexPackage(options: HomeOptions & { readonly signOut?: SignOutRunner }) {
 	/** The settings the last start was passed: what is in force. */
 	let inForce: CodexSettings = DEFAULT_SETTINGS;
 	/** The instance the last start served, for drift raised while running. */
@@ -145,7 +146,17 @@ export function createCodexPackage(options: HomeOptions) {
 			served = instance;
 			return command;
 		},
-		clearInstance: () => notYet("clearInstance"),
+		// #3427 requirement 14: Codex's own sign-out, then the session store and the sign-in
+		// files by name; the core calls it only while the adapter is stopped.
+		clearInstance: async (instance: Instance) => {
+			let program = "";
+			try {
+				program = programPath(options.pluginDir, options.system, options.arch);
+			} catch {
+				// No program for this machine: the files are still removed by name.
+			}
+			await clearInstance(instance, program, options.signOut);
+		},
 		layoutHome: async (instance: Instance) => layoutHome(instance, options),
 		disableOwnMemory: async (instance: Instance) => {
 			disableOwnMemory(instance);
@@ -224,7 +235,8 @@ export function createCodexPackage(options: HomeOptions) {
 		turnLimitMs: () => TURN_LIMIT_MS,
 		// #3387 requirement 10 reduced: the package never claims a sign-in it has not
 		// seen; a turn refused "auth required" closes as `not_signed_in` (classifyFailure).
-		signInState: async (_instance: Instance) => "unknown" as const,
+		// It claims "not signed in" only for an instance it signed out itself (#3427).
+		signInState: async (instance: Instance) => signInState(instance),
 		contextWindowTokens: async (_instance: Instance) => contextWindowFor(inForce, catalog),
 		// #3605: the adapter's own catalog, from its session answer — kept for the checks above
 		// and handed to the core, which reports it. Never Codex's own files, never a provider.
