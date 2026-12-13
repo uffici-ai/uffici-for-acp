@@ -119,6 +119,7 @@ describe("checkExtraFolders on a real tree (requirements 10, 11, 19)", () => {
 		writeFileSync(join(root, "a-file"), "");
 		mkdirSync(join(root, "real"), { recursive: true });
 		symlinkSync(join(root, "real"), join(root, "link"));
+		symlinkSync("/", join(root, "to-root"));
 		const read = [
 			join(root, "missing"), // 0 missing
 			join(root, "a-file"), // 1 not a folder
@@ -128,6 +129,7 @@ describe("checkExtraFolders on a real tree (requirements 10, 11, 19)", () => {
 			join(userHome, ".codex"), // 5 the manifest's deny root
 			join(userHome, ".ssh"), // 6 the fixed deny root
 			rig.ufficiHome, // 7 holds the instance home
+			join(root, "to-root"), // 8 a symlink to the root
 		];
 		const write = [
 			join(root, "link"), // 0 resolves to real
@@ -148,16 +150,17 @@ describe("checkExtraFolders on a real tree (requirements 10, 11, 19)", () => {
 			"denied_root",
 			"denied_root",
 			"denied_root",
+			"denied_root",
 		]);
 		expect(verdicts.write).toEqual([
 			{ index: 0, state: "in_force", resolved: join(root, "real") },
-			{ index: 1, state: "in_force", resolved: join(userHome, "projects") },
+			{ index: 1, state: "refused", reason: "nested" },
 			{ index: 2, state: "refused", reason: expect.stringMatching(/^(denied_root|missing)$/) },
 			{ index: 3, state: "refused", reason: "nested" },
 		]);
 	});
 
-	it("refuses a read folder inside a write folder and the same folder in both lists", async () => {
+	it("refuses both entries of a pair where one is, contains or lies inside the other, in either list", async () => {
 		const { rig, root, userHome } = await folderRig();
 		made.push(rig.root);
 		const site = join(userHome, "projects", "site");
@@ -173,6 +176,33 @@ describe("checkExtraFolders on a real tree (requirements 10, 11, 19)", () => {
 			{ index: 0, state: "refused", reason: "nested" },
 			{ index: 1, state: "refused", reason: "nested" },
 		]);
+		expect(verdicts.write).toEqual([{ index: 0, state: "refused", reason: "nested" }]);
+		const contains = checkExtraFolders(
+			{
+				...DEFAULT_SETTINGS,
+				"sandbox.extraReadFolders": [join(userHome, "projects")],
+				"sandbox.extraWriteFolders": [site],
+			},
+			{ place: placeOf(rig, root), userHome },
+		);
+		expect(contains.read).toEqual([{ index: 0, state: "refused", reason: "nested" }]);
+		expect(contains.write).toEqual([{ index: 0, state: "refused", reason: "nested" }]);
+		const sameList = checkExtraFolders(
+			{
+				...DEFAULT_SETTINGS,
+				"sandbox.extraWriteFolders": [
+					site,
+					join(userHome, "projects"),
+					join(userHome, "machine-secret"),
+				],
+			},
+			{ place: placeOf(rig, root), userHome },
+		);
+		expect(sameList.write).toEqual([
+			{ index: 0, state: "refused", reason: "nested" },
+			{ index: 1, state: "refused", reason: "nested" },
+			{ index: 2, state: "in_force", resolved: join(userHome, "machine-secret") },
+		]);
 		const both = checkExtraFolders(
 			{
 				...DEFAULT_SETTINGS,
@@ -182,7 +212,7 @@ describe("checkExtraFolders on a real tree (requirements 10, 11, 19)", () => {
 			{ place: placeOf(rig, root), userHome },
 		);
 		expect(both.read).toEqual([{ index: 0, state: "refused", reason: "nested" }]);
-		expect(both.write[0]?.state).toBe("in_force");
+		expect(both.write).toEqual([{ index: 0, state: "refused", reason: "nested" }]);
 	});
 
 	it("refuses the machine's deny roots when the hello names them, and not otherwise", async () => {
@@ -250,12 +280,16 @@ describe("the package's settings members (requirements 10 to 14)", () => {
 
 	it("asks for a restart when a folder moves or vanishes, then refuses it moved", async () => {
 		const { pkg, rig, userHome } = await started({});
-		expect(await pkg.checkBeforePrompt(rig.instance)).toEqual({ restart: false });
+		expect(await pkg.checkBeforePrompt(rig.instance)).toEqual({ restart: false, changed: [] });
 		const docs = join(userHome, "projects", "docs");
 		rmSync(docs, { recursive: true });
 		mkdirSync(join(userHome, "elsewhere"));
 		symlinkSync(join(userHome, "elsewhere"), docs);
-		expect(await pkg.checkBeforePrompt(rig.instance)).toEqual({ restart: true });
+		// Requirement 12: the key and the saved index, never the path.
+		expect(await pkg.checkBeforePrompt(rig.instance)).toEqual({
+			restart: true,
+			changed: [{ key: "sandbox.extraReadFolders", index: 0, reason: "moved" }],
+		});
 		const settings = {
 			"sandbox.extraReadFolders": [docs],
 			"sandbox.extraWriteFolders": [join(userHome, "projects", "site")],
@@ -270,7 +304,10 @@ describe("the package's settings members (requirements 10 to 14)", () => {
 		expect(config).not.toContain(join(userHome, "elsewhere"));
 		// A write folder removed: a restart, and the next start refuses it missing.
 		rmSync(join(userHome, "projects", "site"), { recursive: true });
-		expect(await pkg.checkBeforePrompt(rig.instance)).toEqual({ restart: true });
+		expect(await pkg.checkBeforePrompt(rig.instance)).toEqual({
+			restart: true,
+			changed: [{ key: "sandbox.extraWriteFolders", index: 0, reason: "missing" }],
+		});
 		await pkg.start(rig.instance, { PATH: "/usr/bin" }, settings);
 		expect(pkg.settingsInForce(rig.instance).keys["sandbox.extraWriteFolders"]).toMatchObject({
 			entries: [{ index: 0, state: "refused", reason: "missing" }],
@@ -281,6 +318,40 @@ describe("the package's settings members (requirements 10 to 14)", () => {
 		expect(pkg.settingsInForce(rig.instance).keys["sandbox.extraReadFolders"]).toEqual({
 			state: "in_force",
 			entries: [{ index: 0, state: "in_force" }],
+		});
+	});
+
+	it("answers not_a_folder for an accepted folder replaced by a file", async () => {
+		const { pkg, rig, userHome } = await started({});
+		const docs = join(userHome, "projects", "docs");
+		rmSync(docs, { recursive: true });
+		writeFileSync(docs, "");
+		expect(await pkg.checkBeforePrompt(rig.instance)).toEqual({
+			restart: true,
+			changed: [{ key: "sandbox.extraReadFolders", index: 0, reason: "not_a_folder" }],
+		});
+	});
+
+	it("answers not_a_folder, never moved, for an accepted folder's link pointed at a file", async () => {
+		const { pkg, rig, root, userHome } = await started({});
+		const docs = join(userHome, "projects", "docs");
+		rmSync(docs, { recursive: true });
+		writeFileSync(join(root, "a-file"), "");
+		symlinkSync(join(root, "a-file"), docs);
+		expect(await pkg.checkBeforePrompt(rig.instance)).toEqual({
+			restart: true,
+			changed: [{ key: "sandbox.extraReadFolders", index: 0, reason: "not_a_folder" }],
+		});
+		// Not kept as a move: the next start refuses it for what it is.
+		await pkg.start(
+			rig.instance,
+			{ PATH: "/usr/bin" },
+			{
+				"sandbox.extraReadFolders": [docs],
+			},
+		);
+		expect(pkg.settingsInForce(rig.instance).keys["sandbox.extraReadFolders"]).toMatchObject({
+			entries: [{ index: 0, state: "refused", reason: "not_a_folder" }],
 		});
 	});
 

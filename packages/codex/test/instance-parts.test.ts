@@ -84,6 +84,15 @@ describe("the session options", () => {
 		});
 		expect(SESSION_OPTIONS).toEqual({ toolSeam: "acp" });
 	});
+
+	it("are byte for byte the same with and without the machine's deny roots (#3419 requirement 18)", () => {
+		const place = { conversationId: "c", folder: "/w/c" };
+		const without = JSON.stringify(sessionOptions(place, {}));
+		expect(
+			JSON.stringify(sessionOptions(place, { denyRoots: ["/home/a", "/home/b/.uffici"] })),
+		).toBe(without);
+		expect(JSON.stringify(sessionOptions(place, { denyRoots: [] }))).toBe(without);
+	});
 });
 
 describe("the mode", () => {

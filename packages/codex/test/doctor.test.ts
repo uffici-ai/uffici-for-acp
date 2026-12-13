@@ -4,7 +4,8 @@
  * plugin left behind — never a sign-in file, never an adapter.
  */
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	CORE_DOCTOR_LINES,
@@ -12,19 +13,29 @@ import {
 	DRIFT_SLOTS,
 	INSTANCE_DRIFT_CODE,
 	INSTANCE_REPORT_FILE,
+	type Instance,
+	type SandboxVerdict,
 } from "@uffici-for-acp/core";
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_MODEL_ID, FIXED_MODE } from "../src/config.ts";
-import { RUNNING_DRIFT_SENTENCE } from "../src/doctor.ts";
+import {
+	codexDoctorLines,
+	LINUX_PREPARATION_POINTER,
+	RUNNING_DRIFT_SENTENCE,
+} from "../src/doctor.ts";
 import { DRIFT_KINDS } from "../src/drift.ts";
 import { DRIFT_FILE, recordRunningDrift } from "../src/home.ts";
 import { CODEX_DOCTOR_LINES, createCodexPackage } from "../src/index.ts";
 import { POLICY_DIR } from "../src/policy.ts";
+import { SANDBOX_SENTENCES } from "../src/sandbox-check.ts";
 import { SETTINGS_DECLARATION } from "../src/settings.ts";
 import { readSignInRecord, SignInTracker, writeSignInRecord } from "../src/sign-in-state.ts";
 import { doctorMain } from "../src/steps/doctor.ts";
 import { CONFINING_PROGRAM, makeRig, type Rig, rigOptions } from "./support/plugin-dir.ts";
+
+const MANIFEST = join(import.meta.dirname, "..", "uffici-plugin.json");
+const README = join(import.meta.dirname, "..", "..", "..", "README.md");
 
 function report(rig: Rig, body: Record<string, unknown>): void {
 	mkdirSync(rig.instance.dataDir, { recursive: true });
@@ -259,6 +270,29 @@ describe("the Codex doctor's other answers", () => {
 			/^versions: adapter not installed \(the release locks .+\) — run uffici setup again$/,
 		);
 		expect(code).toBe(1);
+	});
+
+	it("on Linux, adds the pointer to preparing the machine to the exit-21 sentence, and only there (#3419)", async () => {
+		const pluginDir = mkdtempSync(join(tmpdir(), "uffici-doctor-"));
+		writeFileSync(join(pluginDir, "uffici-plugin.json"), readFileSync(MANIFEST, "utf8"));
+		const sandboxLine = async (system: NodeJS.Platform, verdict: SandboxVerdict) => {
+			const line = codexDoctorLines({ pluginDir, system, sandbox: async () => verdict }).find(
+				(entry) => entry.id === "sandbox",
+			);
+			return (await line?.run({} as Instance))?.text;
+		};
+		expect(await sandboxLine("linux", "cannot_start")).toBe(
+			`sandbox: ${SANDBOX_SENTENCES.cannot_start} ${LINUX_PREPARATION_POINTER}`,
+		);
+		expect(await sandboxLine("darwin", "cannot_start")).toBe(
+			`sandbox: ${SANDBOX_SENTENCES.cannot_start}`,
+		);
+		expect(await sandboxLine("linux", "does_not_confine")).toBe(
+			`sandbox: ${SANDBOX_SENTENCES.does_not_confine}`,
+		);
+		// The pointer names the README's own heading, so a renamed section fails here.
+		expect(LINUX_PREPARATION_POINTER).toMatch(/#prepare-the-sandbox-on-linux$/);
+		expect(readFileSync(README, "utf8")).toMatch(/^### Prepare the sandbox on Linux$/m);
 	});
 
 	it("still tells what to do when the manifest has no sentence for the sandbox's code", async () => {

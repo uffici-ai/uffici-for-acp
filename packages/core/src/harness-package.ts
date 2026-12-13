@@ -297,6 +297,19 @@ export interface SettingEntryInForce {
 	readonly reason?: EntryReason;
 }
 
+/** One path-list entry `checkBeforePrompt` found changed: by key and saved index, never a path. */
+export interface ChangedEntry {
+	readonly key: string;
+	readonly index: number;
+	readonly reason: "missing" | "not_a_folder" | "moved";
+}
+
+/** `checkBeforePrompt`'s answer. */
+export interface PromptCheck {
+	readonly restart: boolean;
+	readonly changed?: readonly ChangedEntry[];
+}
+
 /** One key of the settings in force. */
 export interface SettingInForce {
 	readonly state: SettingState;
@@ -392,8 +405,11 @@ export interface HarnessPackage {
 	applySettings(instance: Instance, settings: Settings): Promise<void>;
 	/** What the running instance holds, per key; never `null`. */
 	settingsInForce(instance: Instance): SettingsInForce;
-	/** Before every prompt: whether what the configuration names changed since `start`. A throw is drift. */
-	checkBeforePrompt(instance: Instance): Promise<{ readonly restart: boolean }>;
+	/**
+	 * Before every prompt: whether what the configuration names changed since `start`, and
+	 * which path-list entries changed — by key and saved index, never a path. A throw is drift.
+	 */
+	checkBeforePrompt(instance: Instance): Promise<PromptCheck>;
 	/** After every open: brings the session's own options in line with the settings in force; never a mode. */
 	alignSession(session: HarnessSession): Promise<void>;
 	/** The platform's tools the core must not present to this instance's sessions. */

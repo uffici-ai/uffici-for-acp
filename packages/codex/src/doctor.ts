@@ -36,6 +36,13 @@ export interface CodexDoctorOptions {
 const NEXT_SETUP = "run uffici setup again";
 
 /**
+ * Where a person reads how to prepare Linux for the sandbox (#3419 requirement 15): the
+ * public README's section, the one place outside this machine that says it.
+ */
+export const LINUX_PREPARATION_POINTER =
+	"How to prepare Linux for it: https://github.com/uffici-ai/uffici-for-acp#prepare-the-sandbox-on-linux";
+
+/**
  * What a running drift kind means and what clears it (#3636): it was seen while the
  * instance ran, and the instance's next start writes its configuration again and clears it.
  */
@@ -67,9 +74,12 @@ export function codexDoctorLines(options: CodexDoctorOptions): readonly DoctorLi
 				const verdict = await options.sandbox(instance);
 				if (verdict === "ok") return { ok: true, text: "sandbox: confines a command" };
 				const sentence = manifestFailureSentence(options.pluginDir, SANDBOX_CHECK_EXIT[verdict]);
+				const text = `sandbox: ${sentence ?? `the sandbox check failed — ${NEXT_SETUP}`}`;
+				// On Linux a sandbox that cannot start is the machine's preparation, said where.
+				const linux = (options.system ?? process.platform) === "linux";
 				return {
 					ok: false,
-					text: `sandbox: ${sentence ?? `the sandbox check failed — ${NEXT_SETUP}`}`,
+					text: linux && verdict === "cannot_start" ? `${text} ${LINUX_PREPARATION_POINTER}` : text,
 				};
 			},
 		},

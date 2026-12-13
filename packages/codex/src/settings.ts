@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 
 import type {
+	ChangedEntry,
 	EntryReason,
 	HarnessSession,
 	SettingDeclaration,
@@ -177,10 +178,10 @@ function verdictFor(
 
 /**
  * Requirements 10 and 11: every extra folder of `settings` resolved and checked, in
- * order — `missing`, `not_a_folder`, `denied_root`, then `nested` (a read folder inside
- * an accepted write folder, the same folder in both lists, or a folder inside an
- * earlier accepted one of its own list). An entry refused `moved` stays refused until
- * the next apply.
+ * order — `missing`, `not_a_folder`, `denied_root`, then `nested`: an entry that is,
+ * contains or lies inside another entry of either list not refused for an earlier
+ * reason, BOTH entries refused. An entry refused `moved` stays refused until the next
+ * apply.
  */
 export function checkExtraFolders(
 	settings: CodexSettings,
@@ -193,23 +194,23 @@ export function checkExtraFolders(
 				? { index, state: "refused", reason: "moved" }
 				: verdictFor(entry, index, roots, options),
 		);
-	const nestIn = (verdicts: FolderVerdict[], outer: readonly string[]): FolderVerdict[] => {
-		const accepted = [...outer];
-		return verdicts.map((verdict) => {
-			if (verdict.state !== "in_force") return verdict;
-			if (accepted.some((other) => within(verdict.resolved, other))) {
-				return { index: verdict.index, state: "refused", reason: "nested" };
-			}
-			accepted.push(verdict.resolved);
-			return verdict;
-		});
-	};
-	const write = nestIn(listOf("write"), []);
-	const writeFolders = write.flatMap((verdict) =>
-		verdict.state === "in_force" ? [verdict.resolved] : [],
+	const first = { read: listOf("read"), write: listOf("write") };
+	const accepted = (["read", "write"] as const).flatMap((list) =>
+		first[list].flatMap((verdict) =>
+			verdict.state === "in_force" ? [{ list, index: verdict.index, path: verdict.resolved }] : [],
+		),
 	);
-	const read = nestIn(listOf("read"), writeFolders);
-	return { read, write };
+	const nestIn = (list: FolderList): FolderVerdict[] =>
+		first[list].map((verdict) => {
+			if (verdict.state !== "in_force") return verdict;
+			const overlaps = accepted.some(
+				(other) =>
+					(other.list !== list || other.index !== verdict.index) &&
+					(within(verdict.resolved, other.path) || within(other.path, verdict.resolved)),
+			);
+			return overlaps ? { index: verdict.index, state: "refused", reason: "nested" } : verdict;
+		});
+	return { read: nestIn("read"), write: nestIn("write") };
 }
 
 /** The settings with only the accepted folders, each by its resolved path: what a start writes. */
@@ -226,30 +227,47 @@ export function withAcceptedFolders(
 	};
 }
 
+/** One accepted folder found changed before a prompt: by its list and saved index, never a path. */
+export interface ChangedFolder {
+	readonly list: FolderList;
+	readonly index: number;
+	readonly reason: ChangedEntry["reason"];
+}
+
 /**
  * Requirement 12: before a prompt, each accepted folder resolved again. A folder now
- * missing, not a folder, or resolving elsewhere answers the keys whose entries must be
- * refused at the next start (`<list>:<index>` for a move).
+ * missing, not a folder, or resolving elsewhere is answered with its reason; a move is
+ * also kept (`<list>:<index>`) so the next start refuses it.
  */
 export function recheckFolders(verdicts: FolderVerdicts): {
-	readonly changed: boolean;
+	readonly changed: readonly ChangedFolder[];
 	readonly moved: readonly string[];
 } {
-	let changed = false;
+	const changed: ChangedFolder[] = [];
 	const moved: string[] = [];
 	for (const list of ["read", "write"] as const) {
 		for (const verdict of verdicts[list]) {
 			if (verdict.state !== "in_force") continue;
-			let now: string | undefined;
+			let now: string;
 			try {
 				now = realpathSync(verdict.resolved);
-				if (!statSync(now).isDirectory()) now = undefined;
 			} catch {
-				now = undefined;
+				changed.push({ list, index: verdict.index, reason: "missing" });
+				continue;
 			}
-			if (now === verdict.resolved) continue;
-			changed = true;
-			if (now !== undefined) moved.push(`${list}:${verdict.index}`);
+			let folder: boolean;
+			try {
+				folder = statSync(now).isDirectory();
+			} catch {
+				changed.push({ list, index: verdict.index, reason: "missing" });
+				continue;
+			}
+			if (!folder) {
+				changed.push({ list, index: verdict.index, reason: "not_a_folder" });
+			} else if (now !== verdict.resolved) {
+				changed.push({ list, index: verdict.index, reason: "moved" });
+				moved.push(`${list}:${verdict.index}`);
+			}
 		}
 	}
 	return { changed, moved };

@@ -67,6 +67,7 @@ import {
 	alignSessionOptions,
 	checkExtraFolders,
 	codexSettingsInForce,
+	FOLDER_KEYS,
 	type FolderVerdicts,
 	recheckFolders,
 	SETTINGS_DECLARATION,
@@ -257,7 +258,14 @@ export function createCodexPackage(
 		checkBeforePrompt: async (_instance: Instance) => {
 			const found = recheckFolders(folders);
 			for (const key of found.moved) moved.add(key);
-			return { restart: found.changed };
+			return {
+				restart: found.changed.length > 0,
+				changed: found.changed.map((entry) => ({
+					key: FOLDER_KEYS[entry.list],
+					index: entry.index,
+					reason: entry.reason,
+				})),
+			};
 		},
 		// Requirement 13: the session's model, then its effort, after every open.
 		alignSession: async (session: HarnessSession) => {

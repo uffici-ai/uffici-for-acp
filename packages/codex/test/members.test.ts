@@ -412,7 +412,7 @@ describe("the package's fixed answers", () => {
 		const instance = { home: "/h", dataDir: "/d", machine: {} };
 		expect(await codexPackage.signInState(instance)).toBe("unknown");
 		expect(await codexPackage.contextWindowTokens(instance)).toBe(475_000);
-		expect(await codexPackage.checkBeforePrompt(instance)).toEqual({ restart: false });
+		expect(await codexPackage.checkBeforePrompt(instance)).toEqual({ restart: false, changed: [] });
 		expect(codexPackage.mapQuestion({})).toBe(undefined);
 		expect(codexPackage.logLineFilter?.({ a: 1 })).toEqual({ a: 1 });
 		const session = {

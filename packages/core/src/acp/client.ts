@@ -1236,7 +1236,17 @@ export class AcpClient {
 	/** `checkBeforePrompt` (requirement 31): a throw is drift. */
 	async checkBeforePrompt(): Promise<boolean> {
 		try {
-			return (await this.pkg.checkBeforePrompt(this.instance())).restart === true;
+			const check = await this.pkg.checkBeforePrompt(this.instance());
+			// #3431 requirement 12: the key, the saved index and the reason — never the path.
+			for (const entry of check.changed ?? []) {
+				this.log.warn("acp.settings_entry_changed", {
+					event: "acp.settings_entry_changed",
+					key: entry.key,
+					index: entry.index,
+					reason: entry.reason,
+				});
+			}
+			return check.restart === true;
 		} catch (thrown) {
 			throw faultEnd(thrown, "home");
 		}

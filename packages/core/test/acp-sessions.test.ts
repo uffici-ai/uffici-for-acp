@@ -402,6 +402,49 @@ describe("the checks around every open and prompt", () => {
 		]);
 	});
 
+	it("logs each changed entry by key, index and reason — never a path — before the restart", async () => {
+		let first = true;
+		rig = await AcpRig.start({
+			pkg: {
+				checkBeforePrompt: async () => {
+					if (!first) return { restart: false };
+					first = false;
+					return {
+						restart: true,
+						changed: [
+							{ key: "sandbox.extraReadFolders", index: 2, reason: "moved" },
+							{ key: "sandbox.extraWriteFolders", index: 0, reason: "missing" },
+						],
+					};
+				},
+			},
+		});
+		const current = rig;
+		await current.brief("r1", { conversationId: "c1" });
+		await current.closed("r1");
+		const lines = current.logs.filter((line) => line[1] === "acp.settings_entry_changed");
+		expect(lines.map((line) => [line[0], line[2]])).toEqual([
+			[
+				"warn",
+				{
+					event: "acp.settings_entry_changed",
+					key: "sandbox.extraReadFolders",
+					index: 2,
+					reason: "moved",
+				},
+			],
+			[
+				"warn",
+				{
+					event: "acp.settings_entry_changed",
+					key: "sandbox.extraWriteFolders",
+					index: 0,
+					reason: "missing",
+				},
+			],
+		]);
+	});
+
 	it("ends with the drift row when checkBeforePrompt's restart does not start", async () => {
 		rig = await AcpRig.start({ pkg: { checkBeforePrompt: async () => ({ restart: true }) } });
 		const current = rig;
