@@ -18,6 +18,7 @@ import { dirname } from "node:path";
 // The one copy of the identity lines in this child, read by its file: the core's
 // entry is not runnable by Node's type stripping, and the mock runs that way.
 import { AI_IDENTITY_LINES } from "../../../core/src/ai-identity.ts";
+import { PLUGIN_TOOLS } from "../../../core/src/tools/plugin-tools.ts";
 
 // ---------------------------------------------------------------------------
 // The neutral form a dialect hands the core.
@@ -544,6 +545,7 @@ function fillValue(
 function ufficiArgs(
 	parameters: unknown,
 	which: string,
+	suffix: string,
 	path: string | null,
 	config: MockConfig,
 ): Record<string, unknown> {
@@ -556,9 +558,11 @@ function ufficiArgs(
 		}
 		return args;
 	}
-	// A tool offered only inside the program tool has no JSON schema here.
+	// A tool offered only inside the program tool has no JSON schema here: a plugin tool is
+	// called with the plugin's own declared schema (#3725), anything else with the path alone.
+	const declared = PLUGIN_TOOLS.find((tool) => tool.name === suffix);
+	if (declared !== undefined) return ufficiArgs(declared.inputSchema, which, suffix, path, config);
 	if (path !== null) args.path = path;
-	if (which === "remember") args.fact = fillValue("fact", undefined, which, null, config);
 	return args;
 }
 
@@ -701,7 +705,7 @@ function ufficiCall(
 			kind: "call",
 			namespace: direct.namespace,
 			name: direct.name,
-			args: ufficiArgs(direct.parameters, which, path, config),
+			args: ufficiArgs(direct.parameters, which, suffix, path, config),
 		};
 	}
 	const inner = innerToolFor(request, config.shapes, suffix);
@@ -710,7 +714,7 @@ function ufficiCall(
 		.split("<tool>")
 		.join(inner)
 		.split("<args>")
-		.join(JSON.stringify(ufficiArgs(undefined, which, path, config)));
+		.join(JSON.stringify(ufficiArgs(undefined, which, suffix, path, config)));
 	return programCall(config.shapes, source);
 }
 

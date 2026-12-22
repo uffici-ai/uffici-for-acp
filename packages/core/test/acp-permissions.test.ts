@@ -7,7 +7,7 @@ import type {
 } from "../src/harness-package.ts";
 import { ENDED_KINDS, ENDED_REQUEST_SENTENCES } from "../src/outcomes.ts";
 import type { HarnessRequestAnswer, HarnessRequestPolicy } from "../src/permissions.ts";
-import { AcpRig, type Message, until } from "./support/acp-rig.ts";
+import { AcpRig, alive, type Message, until } from "./support/acp-rig.ts";
 
 let rig: AcpRig | undefined;
 afterEach(async () => {
@@ -435,7 +435,8 @@ describe("the permission seam under `ask`", () => {
 		// Each start built from the settings in force at that start.
 		expect(started).toEqual([{ model: "m1" }, { model: "m2" }]);
 		expect(current.agent.pids).toHaveLength(2);
-		expect(() => process.kill(child, 0)).toThrow();
+		// The group kill reached the child; it is gone once reaped (#3728).
+		await until(() => !alive(child));
 	});
 
 	it("reports drift, held, when the rebuild's start finds the home changed (Y4)", async () => {

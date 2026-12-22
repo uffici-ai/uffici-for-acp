@@ -234,6 +234,59 @@ describe("checkExtraFolders on a real tree (requirements 10, 11, 19)", () => {
 	});
 });
 
+describe("the fixed deny roots (#3673)", () => {
+	it("🔴 refuses the folders a program runs from outside the sandbox, and the credential folders, in both lists", async () => {
+		const { rig, root, userHome } = await folderRig();
+		made.push(rig.root);
+		const place = placeOf(rig, root);
+		const denied = [
+			".local",
+			".local/bin",
+			".local/share/systemd/user",
+			".config",
+			".config/systemd/user",
+			".config/autostart",
+			".config/gcloud",
+			"Library/LaunchAgents",
+			"Library",
+			".aws",
+			".kube",
+			".docker",
+			".gnupg",
+		];
+		for (const name of denied) mkdirSync(join(userHome, name), { recursive: true });
+		for (const name of denied) {
+			const path = join(userHome, name);
+			const verdicts = checkExtraFolders(
+				{
+					...DEFAULT_SETTINGS,
+					"sandbox.extraReadFolders": [path],
+					"sandbox.extraWriteFolders": [path],
+				},
+				{ place, userHome },
+			);
+			expect(verdicts.read[0], `read ${name}`).toEqual({
+				index: 0,
+				state: "refused",
+				reason: "denied_root",
+			});
+			expect(verdicts.write[0], `write ${name}`).toEqual({
+				index: 0,
+				state: "refused",
+				reason: "denied_root",
+			});
+		}
+		// An ordinary project folder still passes.
+		const project = join(userHome, "projects", "site");
+		expect(
+			checkExtraFolders(
+				{ ...DEFAULT_SETTINGS, "sandbox.extraWriteFolders": [project] },
+				{ place, userHome },
+			).write[0]?.state,
+		).toBe("in_force");
+	});
+});
+
 describe("the package's settings members (requirements 10 to 14)", () => {
 	async function started(extra: Record<string, unknown>) {
 		const { rig, root, userHome } = await folderRig();

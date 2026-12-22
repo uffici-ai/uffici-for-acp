@@ -38,8 +38,26 @@ import { type CatalogModel, modelEfforts, modelKnown } from "./model.ts";
 export const MANIFEST_DENY_ROOTS: readonly string[] =
 	(manifest as { denyRoots?: string[] }).denyRoots ?? [];
 
-/** The fixed roots under the person's home every instance denies (Y21). */
-export const FIXED_HOME_DENY_ROOTS: readonly string[] = ["~/.ssh"];
+/**
+ * The fixed roots under the person's home every instance denies, for reading and writing
+ * (Y21, #3673): the keys (`~/.ssh`, `~/.gnupg`), the cloud and cluster credentials
+ * (`~/.aws`, `~/.kube`, `~/.docker`, `~/.config` with gcloud's), and every folder a program
+ * that runs as the person outside the sandbox is read from — the companion's default install
+ * (`~/.local/bin`), the user service units (`~/.config/systemd`, `~/.local/share/systemd`),
+ * desktop autostart (`~/.config/autostart`) and macOS LaunchAgents. A folder holding one
+ * (`~/.local`, `~/Library`) is refused too: the overlap check runs both ways.
+ */
+export const FIXED_HOME_DENY_ROOTS: readonly string[] = [
+	"~/.ssh",
+	"~/.gnupg",
+	"~/.aws",
+	"~/.kube",
+	"~/.docker",
+	"~/.config",
+	"~/.local/bin",
+	"~/.local/share/systemd",
+	"~/Library/LaunchAgents",
+];
 
 /** The two path-list keys, and the access each gives. */
 export const FOLDER_KEYS = {

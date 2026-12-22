@@ -235,6 +235,26 @@ describe("tools", () => {
 		expect(last(harness, "tool_missing")).toBe("false");
 	});
 
+	it("calls a deferred Uffici tool with the plugin's own required arguments (#3725)", async () => {
+		const harness = await mock();
+		const remember = await harness.post(
+			request([codeModeTools(), deferredTools("mcp__uffici"), user("[remember-this]")]),
+		);
+		const rememberArgs = /uffici_remember\((\{.*\})\);/.exec(execInput(remember) ?? "")?.[1];
+		expect(Object.keys(JSON.parse(rememberArgs ?? "null"))).toEqual(["text"]);
+		expect(rememberArgs).toContain("[memory-canary]");
+		const save = await harness.post(
+			request([codeModeTools(), deferredTools("mcp__uffici"), user("[save-a-file]")]),
+		);
+		const saveArgs = /uffici_upload\((\{.*\})\);/.exec(execInput(save) ?? "")?.[1];
+		expect(JSON.parse(saveArgs ?? "null")).toEqual({ path: "mock", to: "mock" });
+		const attach = await harness.post(
+			request([codeModeTools(), deferredTools("mcp__uffici"), user("[attach-a-file notes.txt]")]),
+		);
+		const attachArgs = /uffici_attach\((\{.*\})\);/.exec(execInput(attach) ?? "")?.[1];
+		expect(JSON.parse(attachArgs ?? "null")).toEqual({ path: "notes.txt" });
+	});
+
 	it("answers [use-a-tool] in text with tool_missing when a deferred namespace has no program tool", async () => {
 		const harness = await mock();
 		const reply = await harness.post(request([deferredTools("mcp__uffici"), user("[use-a-tool]")]));
