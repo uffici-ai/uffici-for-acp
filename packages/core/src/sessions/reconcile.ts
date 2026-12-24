@@ -241,11 +241,12 @@ export class Reconciler {
 							: { status };
 				// Recorded before anything is removed: a crash leaves the next pass to finish.
 				this.save(record);
-				if (entry !== undefined) await this.options.sessions.oweConversationRemoval(id);
+				// Without an entry too: a session nobody prompted yet is open and in no map.
+				await this.options.sessions.oweConversationRemoval(id);
 			} else if (status === "live" || status === "trashed") {
 				// Restored, or the agent added back: nothing is removed.
 				delete record.departing[id];
-				if (status === "trashed" && held.has(id)) await this.options.sessions.closeConversation(id);
+				if (status === "trashed") await this.options.sessions.closeConversation(id);
 			}
 		}
 		await this.finishDeparting(record);

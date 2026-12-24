@@ -20,6 +20,7 @@
 		"command": ["node", "${pluginDir}/preflight.js"],
 		"failures": {
 			"21": "The sandbox this agent runs commands in cannot start: install bubblewrap and allow it to create user namespaces (on Ubuntu 24.04, prepare-linux-sandbox.sh, in this plugin's release archive, does both when run as root), then run setup again.",
+			"23": "Codex agents are offered on macOS on Apple silicon with an arm64 Node.js, and on Ubuntu 24.04 or Debian 13 on amd64, only. This system is not one of them.",
 			"24": "This machine has a managed policy for the coding agent this Uffici agent uses, which overrides the settings it needs. It cannot run here."
 		}
 	},
@@ -39,7 +40,7 @@
 		}
 	],
 	"refuseHomeUnder": {
-		"linux": ["/etc", "/usr", "/tmp"],
+		"linux": ["/etc", "/usr", "/tmp", "/var/tmp"],
 		"darwin": [
 			"/etc",
 			"/private/etc",
@@ -48,7 +49,9 @@
 			"/Library/Developer/CommandLineTools",
 			"/usr",
 			"/tmp",
-			"/private/tmp"
+			"/private/tmp",
+			"/var/tmp",
+			"/private/var/tmp"
 		]
 	},
 	"run": {

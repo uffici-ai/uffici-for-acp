@@ -24,9 +24,10 @@ export class DiskFull extends Error {
 export interface SessionEntry {
 	readonly sessionId: string;
 	/**
-	 * A digest of the system-side block the session was last opened with (#3259): a
-	 * hash, never the block's text. Nothing of an earlier block is needed to open
-	 * the session again, so a restart that loses it loses nothing.
+	 * A digest of the changeable instructions the session's history was last told
+	 * (#3259): a hash, never their text. Not what the last open passed: a harness may
+	 * keep a resumed session's old instructions until it compacts (#3765). A restart
+	 * that loses it says the current ones once more.
 	 */
 	readonly blockHash?: string;
 }
@@ -131,7 +132,7 @@ export class SessionStore {
 		});
 	}
 
-	/** Records the block digest a conversation's session was opened with again (a resume, a load). */
+	/** Records the digest a conversation's session was told by a turn that returned. */
 	setBlockHash(conversationId: string, blockHash: string): void {
 		const entry = this.map.sessions[conversationId];
 		if (entry === undefined || entry.blockHash === blockHash) return;

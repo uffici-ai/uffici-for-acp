@@ -519,7 +519,7 @@ describe("after an allowed command (requirement 17)", () => {
 		const persistKept = vi.fn(async () => {
 			order.push("persistKept");
 		});
-		const settings = { current: () => ({ model: `m${++revision}` }), persistKept };
+		const settings = { forStart: () => ({ model: `m${++revision}` }), persistKept };
 		const started: unknown[] = [];
 		const host = new Host();
 		let agent!: AcpRig["agent"];

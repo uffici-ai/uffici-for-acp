@@ -9,7 +9,7 @@
 
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 
 import type {
 	ChangedEntry,
@@ -31,6 +31,7 @@ import {
 	PROFILE_NAME,
 	systemFilesystem,
 	TMP_ROOTS,
+	within,
 } from "./config.ts";
 import { type CatalogModel, modelEfforts, modelKnown } from "./model.ts";
 
@@ -66,11 +67,6 @@ export const FOLDER_KEYS = {
 } as const;
 export type FolderList = keyof typeof FOLDER_KEYS;
 
-function within(child: string, parent: string): boolean {
-	const rel = relative(parent, child);
-	return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
-}
-
 /** Requirement 19: whether `path` is, contains or lies inside one of `roots`. */
 export function overlapsDenyRoot(path: string, roots: readonly string[]): boolean {
 	const target = normalize(path);
@@ -87,9 +83,14 @@ export function expandHome(entry: string, userHome: string): string | undefined 
 	return isAbsolute(entry) ? resolve(entry) : undefined;
 }
 
+/**
+ * Where a path really is, spelled as it is on disk. 🔴 Always `realpathSync.native`: the plain
+ * form keeps the letter case as typed, and macOS ignores case, so `~/.SSH` would pass every
+ * comparison with `~/.ssh` and still open it.
+ */
 function realOrSame(path: string): string {
 	try {
-		return realpathSync(path);
+		return realpathSync.native(path);
 	} catch {
 		return path;
 	}
@@ -171,7 +172,7 @@ function verdictFor(
 	if (!isAbsolute(entry)) return refused("denied_root");
 	let resolved: string;
 	try {
-		resolved = realpathSync(entry);
+		resolved = realpathSync.native(entry);
 	} catch {
 		return refused("missing");
 	}
@@ -268,7 +269,7 @@ export function recheckFolders(verdicts: FolderVerdicts): {
 			if (verdict.state !== "in_force") continue;
 			let now: string;
 			try {
-				now = realpathSync(verdict.resolved);
+				now = realpathSync.native(verdict.resolved);
 			} catch {
 				changed.push({ list, index: verdict.index, reason: "missing" });
 				continue;

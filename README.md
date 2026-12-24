@@ -32,6 +32,30 @@ operating system's sandbox: by default it cannot reach the network or read and w
 outside that folder. What the instance's model uses is billed to the account you sign
 it in with. Uffici never reads, holds or passes that sign-in.
 
+### What a command can and cannot do
+
+By default a command runs with no person approving it, confined to the conversation's
+folder with no network, and it asks for nothing. Three things hold that default: Codex's
+approval policy is `never`, the operating system's sandbox applies the instance's profile,
+and the plugin declines any permission request that still arrives and reports the instance
+not ready. A person who manages agents can widen it from the agent's page — the network,
+extra folders, approvals — and Uffici records each change in the audit trail.
+
+- **What it reads.** Its conversation's folder and the system's own: on macOS `/usr`
+  (not `/usr/local`), `/etc`, `/Library/Preferences`, the system's OpenSSL settings and Apple's
+  Command Line Tools; on Linux `/usr`, `/etc` and the folder holding the pinned Codex.
+  Never `/etc/ssh`.
+- **No temporary folder.** `/tmp` and `/var/tmp` are denied: every user and agent of the
+  machine shares them. A program that needs one can be told to use the folder it runs in
+  (`TMPDIR=$PWD`).
+- **On Linux a write outside the folder appears to succeed and is discarded**, so the agent
+  may believe it landed. On macOS it is refused.
+- **On macOS** tools under `/opt/homebrew` and `/usr/local`, and `node`, do not run by
+  default. Apple's `git` and `python3` do.
+- **Linux needs its [preparation](#prepare-the-sandbox-on-linux)**, and a Docker container
+  needs both of its protections turned off.
+- **What the model reads in the folder is sent to the model's vendor.**
+
 ## What works today
 
 - The agent answers a conversation through the instance, with the model its settings
@@ -66,6 +90,10 @@ it in with. Uffici never reads, holds or passes that sign-in.
   between answers, and the page shows, per setting, whether it is in force on each
   machine. `uffici doctor` lists every setting not at its default, and
   `uffici doctor --reset-settings` clears the settings the machine kept.
+- Local policy: the machine's owner caps the network, the extra folders and the approvals in
+  `policy.json` in the companion's home, which `uffici setup` writes from the answers given at
+  the terminal. A setting above the cap is refused and runs its default. The agent's page
+  shows it as not applied, and `uffici doctor` shows the cap. With no file nothing is capped.
 - Moving the agent to another organization removes the instance's sessions and the
   working folders the companion created, and signs the instance out, the next time the
   machine connects. `uffici uninstall` removes them too, with everything else the
@@ -114,11 +142,15 @@ should know before allowing a command:
 
 ## Requirements
 
-- macOS on Apple silicon, or Ubuntu 24.04 on amd64. Debian 13 on amd64 has also been
-  run, in an LXC container with nesting turned on. Linux on arm64 is not supported yet,
-  because it has not been validated. On Linux,
-  [prepare the sandbox](#prepare-the-sandbox-on-linux) once before you install.
-- Node.js 24 or later, and npm 11 or later, which comes with it. If you do not have
+- macOS on Apple silicon, or Ubuntu 24.04 or Debian 13 on amd64 (Debian 13 is verified by
+  hand, in an LXC container with nesting turned on). Linux on arm64 is not supported yet.
+  Setup refuses every other system before it pairs, saying so: another Linux distribution
+  or release, Linux under WSL and an Intel Mac too. `uffici upgrade` makes the same check,
+  so a machine already installed on another system keeps the plugin it has and takes no
+  newer one. On Linux, [prepare the sandbox](#prepare-the-sandbox-on-linux) once before
+  you install.
+- Node.js 24 or later, and npm 11 or later, which comes with it — on a Mac, the arm64
+  build: an x64 Node.js under Rosetta is refused as an Intel Mac. If you do not have
   them, install Node.js the way you prefer: <https://nodejs.org/en/download>.
 - A direct connection to the public package registry, `registry.npmjs.org`: the
   install uses no proxy and no custom certificate.

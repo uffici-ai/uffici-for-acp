@@ -61,7 +61,7 @@ export interface RigOptions {
 	 * Answer every accepted `fresh` ack with an opener, as a companion does: the
 	 * entries for that request. Off by default.
 	 */
-	readonly openers?: (requestId: string) => readonly unknown[];
+	readonly openers?: (requestId: string) => readonly unknown[] | undefined;
 }
 
 export class Rig {
@@ -132,7 +132,8 @@ export class Rig {
 			frame.session === "fresh"
 		) {
 			const requestId = frame.requestId as string;
-			reply({ v: 1, type: "opener", requestId, entries: openers(requestId) });
+			const entries = openers(requestId);
+			if (entries !== undefined) reply({ v: 1, type: "opener", requestId, entries });
 			return;
 		}
 		if (frame.type !== "call") return;

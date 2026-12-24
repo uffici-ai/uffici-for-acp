@@ -35,6 +35,7 @@ import {
 	systemInstructions,
 	type UnreadablePart,
 } from "../src/prompt/system.ts";
+import { ASK_TOOL } from "../src/tools/plugin-tools.ts";
 import { golden } from "./support/companion-stand-in.ts";
 import { testPackage } from "./support/test-package.ts";
 
@@ -204,8 +205,14 @@ describe("systemInstructions", () => {
 		expect(made.text).toBe(
 			`${AI_IDENTITY_LINES.join("\n")}\n\n${PLATFORM_HINT}\n\nLIMITS-MARK\n\nBLOCK`,
 		);
-		expect(made.blockHash).toBe(systemBlockHash("BLOCK"));
+		expect(made.current).toBe("LIMITS-MARK\n\nBLOCK");
+		expect(made.blockHash).toBe(systemBlockHash("LIMITS-MARK\n\nBLOCK"));
 		expect(isSystemInstructions(made)).toBe(true);
+	});
+
+	it("names the question tool, which a harness may not list (#3766)", () => {
+		expect(PLATFORM_HINT).toContain(`Uffici's ${ASK_TOOL} tool`);
+		expect(PLATFORM_HINT).toContain("When no person wrote to you this turn");
 	});
 
 	it("leaves an empty hint or block out without a blank line in its place", () => {

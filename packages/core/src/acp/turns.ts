@@ -32,7 +32,6 @@ import {
 	PLATFORM_HINT,
 	renderSystemBlock,
 	type SystemInstructions,
-	systemBlockHash,
 	systemInstructions,
 } from "../prompt/system.ts";
 import { QUESTION_FEATURE, questionPost } from "../questions.ts";
@@ -47,6 +46,9 @@ import {
 	TurnEnd,
 } from "./client.ts";
 import { newTurnStats, type TurnStats } from "./counters.ts";
+
+/** The stops after which a prompt stays in the session: ACP drops a refused one, and a cancel may come first. */
+const KEPT_STOPS: ReadonlySet<string> = new Set(["end_turn", "max_tokens", "max_turn_requests"]);
 
 /** The prompt is ended this long before the request's limit. */
 export const DEADLINE_MARGIN_MS = 10_000;
@@ -218,6 +220,8 @@ export class TurnRunner {
 			void this.client.endTurn(session);
 			return;
 		}
+		// Still waiting to be sent: `prompt` reads it and sends nothing.
+		if (capture !== undefined) capture.ended ??= { row };
 		this.finish(request, row);
 		request.interrupt?.(new TurnEnd(row));
 	}
@@ -232,7 +236,7 @@ export class TurnRunner {
 			capture.cancelledByWire = true;
 			capture.ended ??= { row: "cancelled" };
 			void this.client.endTurn(session);
-		}
+		} else if (capture !== undefined) capture.ended ??= { row: "cancelled" };
 		this.finish(request, "cancelled");
 		request.interrupt?.(new TurnEnd("cancelled"));
 	}
@@ -328,6 +332,8 @@ export class TurnRunner {
 				),
 			),
 		);
+		// Before the wait for the opener: a request stopped there still frees its session.
+		request.session = opened.session;
 		this.ack(request, opened.state);
 		// The companion sends the opener only after an accepted `fresh` ack, and before the turn.
 		if (request.ackState === "fresh" && request.openerEntries === undefined) {
@@ -356,6 +362,7 @@ export class TurnRunner {
 			}
 			const capture = this.client.beginCapture(session, request.stats);
 			request.capture = capture;
+			const told = this.instructionsFor(request).blockHash;
 			let result: PromptResult;
 			try {
 				result = await this.client.prompt(
@@ -370,6 +377,7 @@ export class TurnRunner {
 			}
 			this.keepActivity(request, capture);
 			const prompted = this.settle(request, capture, result);
+			if (relay === undefined && capture.delivered === true) this.client.told(session, told);
 			text = joinText(text, prompted.text);
 			if (prompted.relay !== undefined && relay === undefined && !request.closed) {
 				relay = prompted.relay;
@@ -442,9 +450,9 @@ export class TurnRunner {
 	}
 
 	/**
-	 * What one prompt is made of: the opener (a fresh session), the current block when
-	 * the session was opened with another, the reason, then the delta's entries. A relay
-	 * prompt is the reason and the `approval` part.
+	 * What one prompt is made of: the opener (a fresh session), the current instructions
+	 * when the session's history was told others or it was opened with others, the reason,
+	 * then the delta's entries. A relay prompt is the reason and the `approval` part.
 	 */
 	private partsFor(request: RequestState, session: AcpSession, relay?: string): PromptPart[] {
 		const brief = request.brief;
@@ -464,8 +472,10 @@ export class TurnRunner {
 		const parts: PromptPart[] = [];
 		const opener = request.openerEntries ?? [];
 		if (opener.length > 0) parts.push({ kind: "opener", entries: opener });
-		const block = this.blockFor(request);
-		if (systemBlockHash(block) !== session.blockHash) parts.push({ kind: "context_change", block });
+		const { current, blockHash } = this.instructionsFor(request);
+		if (blockHash !== session.toldHash || blockHash !== session.openedHash) {
+			parts.push({ kind: "context_change", block: current });
+		}
 		request.leftLine ??= this.takeLeftLine?.(request.conversationId) ?? "";
 		if (request.leftLine !== "") parts.push({ kind: "notice", text: request.leftLine });
 		parts.push(reason);
@@ -573,6 +583,19 @@ export class TurnRunner {
 			}) !== null
 				? ""
 				: raw;
+		// Apart from the row, which a cancel, a relay or an ended request decides first: a
+		// doubt costs one repeat of the instructions.
+		const failure =
+			"stopReason" in result
+				? this.client.classifyOrNull({
+						stopReason: result.stopReason,
+						text: raw,
+						parts: capture.parts,
+						infoUpdates: capture.infoUpdates,
+					})
+				: null;
+		capture.delivered =
+			"stopReason" in result && KEPT_STOPS.has(result.stopReason) && failure === null;
 		if (capture.cancelledByWire || request.cancelledByWire) return { row: "cancelled", text: "" };
 		if (capture.relay !== undefined)
 			return { row: "end_turn_text", text: vetted(), relay: capture.relay };
@@ -592,12 +615,6 @@ export class TurnRunner {
 				sentenceOnly: true,
 			};
 		}
-		const failure = this.client.classifyOrNull({
-			stopReason: result.stopReason,
-			text: raw,
-			parts: capture.parts,
-			infoUpdates: capture.infoUpdates,
-		});
 		if (failure !== null) return { row: FAILURE_ROWS[failure], text: "", sentenceOnly: true };
 		return { row: outcomeFor({ stopReason: result.stopReason, hasText: raw !== "" }), text: raw };
 	}
@@ -626,7 +643,12 @@ export class TurnRunner {
 			if (!request.acked) this.ack(request, "fresh");
 			const asked =
 				entry.posted === "question" && options.question !== undefined
-					? questionPost(options.question, text, this.wire.features.has(QUESTION_FEATURE))
+					? questionPost(
+							options.question,
+							text,
+							this.wire.features.has(QUESTION_FEATURE),
+							request.requestId,
+						)
 					: undefined;
 			// #3538: what the agent wrote before its question is its own post, rendered like any
 			// answer, and carries the turn's activity and files; the question post that follows

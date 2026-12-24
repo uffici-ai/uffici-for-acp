@@ -3,10 +3,11 @@
  * presented to every session beside the platform's tools, and each tool's handler.
  *
  * `uffici_rerun` is implemented here: it is forwarded as `tools.rerun`, and only to a
- * companion whose hello lists `rerun`. The other seven answer that they are not
+ * companion whose hello lists `rerun`. The other eight answer that they are not
  * available until the plugin registers theirs through `registerPluginTool`: the
- * memory tools' (`memory/tools.ts`) and the file tools' (`files/tools.ts`, #3262). Every description is Uffici-authored and at most 1,024
- * characters.
+ * memory tools' (`memory/tools.ts`), the file tools' (`files/tools.ts`, #3262) and the
+ * question's (`question-tool.ts`, #3766). Every description is Uffici-authored and at most
+ * 1,024 characters.
  */
 
 import { INSTRUCTIONS } from "../call-instructions.ts";
@@ -32,7 +33,10 @@ const object = (
 	additionalProperties: false,
 });
 
-/** The eight fixed tools, in the order they are presented. A ninth is a deliberate edit. */
+/** The tool an agent asks the person with (#3766); the platform hint names it. */
+export const ASK_TOOL = "uffici_ask";
+
+/** The nine fixed tools, in the order they are presented. A tenth is a deliberate edit. */
 export const PLUGIN_TOOLS: readonly PresentedTool[] = Object.freeze(
 	[
 		{
@@ -123,6 +127,28 @@ export const PLUGIN_TOOLS: readonly PresentedTool[] = Object.freeze(
 			inputSchema: object(
 				{ path: { type: "string", description: "The file, relative to the working folder." } },
 				["path"],
+			),
+		},
+		{
+			name: ASK_TOOL,
+			description:
+				"Ask the person in this Uffici conversation ONE question when you need their answer to go on: a choice between options, or something only they know. They see it as a question card with your choices as buttons, and can also answer in their own words. Asking ends your turn and cuts off any call still running, so finish the work that does not depend on the answer first, then call this alone; the answer arrives as their next message. When no person wrote to you this turn (a schedule, a card, another agent), choose, say what you assumed and finish; ask only when you cannot go on safely. Never use it to ask permission for a tool or a command — Uffici asks for an approval itself — and never ask for a password, a key or any other secret.",
+			inputSchema: object(
+				{
+					question: { type: "string", description: "The whole question, clear on its own." },
+					choices: {
+						type: "array",
+						items: { type: "string" },
+						maxItems: 10,
+						description:
+							'Up to 10 short answers to pick from, the one you recommend first. Leave it out for an open question; never add an "other" choice.',
+					},
+					multiSelect: {
+						type: "boolean",
+						description: "True when the person may pick more than one choice.",
+					},
+				},
+				["question"],
 			),
 		},
 	].map((tool) => Object.freeze(tool)),

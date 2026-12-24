@@ -8,6 +8,7 @@ import { InstanceNotReady, type TurnOutcome } from "../src/harness-package.ts";
 import { OUTCOMES } from "../src/outcomes.ts";
 import { SESSION_MAP_FILE } from "../src/sessions/store.ts";
 import { AcpRig, type AcpRigOptions, until } from "./support/acp-rig.ts";
+import { golden } from "./support/companion-stand-in.ts";
 
 let rig: AcpRig | undefined;
 afterEach(async () => {
@@ -108,6 +109,200 @@ describe("which session takes a brief", () => {
 		const first = current.sentFor("r2").find((frame) => frame.type !== "call");
 		expect(first?.type).toBe("ack");
 	});
+
+	it("keeps the new session's answer when the abandoned open answers late, mid-turn", async () => {
+		rig = await AcpRig.start();
+		const current = rig;
+		await current.brief("r1", { conversationId: "c1" });
+		await current.closed("r1");
+		await idleClose(current, 1);
+		await current.agent.behave("session/resume", { manual: true }, true);
+		await current.agent.behave("session/prompt", { manual: true }, true);
+		await current.brief("r2", { conversationId: "c1" });
+		await until(() => current.agent.calls("session/resume").length === 1);
+		current.wire.clock.advance(25_000);
+		await until(() => current.agent.calls("session/prompt").length === 2);
+		const late = current.agent.calls("session/resume")[0];
+		const prompt = current.agent.calls("session/prompt")[1];
+		current.agent.send({ jsonrpc: "2.0", id: late?.id, result: {} });
+		await until(() => current.agent.calls("session/close").length === 2);
+		current.agent.send({
+			jsonrpc: "2.0",
+			method: "session/update",
+			params: {
+				sessionId: (prompt?.params as { sessionId: string } | undefined)?.sessionId,
+				update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "kept" } },
+			},
+		});
+		current.agent.send({ jsonrpc: "2.0", id: prompt?.id, result: { stopReason: "end_turn" } });
+		expect(await current.closed("r2")).toMatchObject({ outcome: "answered" });
+		expect(current.posts("r2").map((post) => post.text)).toEqual(["kept"]);
+	});
+
+	/** r1 is stopped while its open hangs, and r2 arrives: the late answer is the test's to send. */
+	async function stoppedMidOpen(current: AcpRig, method: "session/new" | "session/resume") {
+		await current.agent.behave(method, { manual: true }, true);
+		const before = current.agent.calls(method).length;
+		await current.brief("r1", { conversationId: "c1" });
+		await until(() => current.agent.calls(method).length > before);
+		const late = current.agent.calls(method).at(-1);
+		current.wire.standIn.send({ v: 1, type: "cancel", requestId: "r1", reason: "stopped" });
+		await until(() => current.closedLine("r1") !== undefined);
+		return late?.id;
+	}
+
+	it("waits for a stopped request's open and uses its session: one resume, never two (#3767)", async () => {
+		rig = await AcpRig.start();
+		const current = rig;
+		await current.brief("r0", { conversationId: "c1" });
+		await current.closed("r0");
+		const old = sessionOf(current, "c1");
+		await idleClose(current, 1);
+		const id = await stoppedMidOpen(current, "session/resume");
+		await current.brief("r2", { conversationId: "c1" });
+		current.agent.send({ jsonrpc: "2.0", id, result: {} });
+		expect(await current.closed("r2")).toMatchObject({ outcome: expect.any(String) });
+		expect(current.agent.calls("session/resume")).toHaveLength(1);
+		expect(current.agent.calls("session/new")).toHaveLength(1);
+		expect(current.agent.promptSession(1)).toBe(old);
+	});
+
+	const OPENER = (golden("opener") as { entries: unknown[] }).entries;
+
+	for (const stopped of ["mid-open", "waiting for the opener"] as const) {
+		for (const then of ["open", "idle-closed", "restarted"] as const) {
+			it(`removes nothing for a request stopped ${stopped}, and asks for the history next (${then}, #3767)`, async () => {
+				const removeSession = vi.fn(async () => undefined);
+				const alignSession = vi.fn(async () => undefined);
+				rig = await AcpRig.start({ pkg: { removeSession, alignSession } });
+				const current = rig;
+				// Another conversation, whose session the stop must not cost.
+				await current.brief("other", { conversationId: "c9" });
+				await current.closed("other");
+				const restart = vi.spyOn(current.client, "restartAdapter");
+				if (stopped === "mid-open") {
+					const id = await stoppedMidOpen(current, "session/new");
+					current.agent.send({ jsonrpc: "2.0", id, result: { sessionId: "unused" } });
+					await until(() => alignSession.mock.calls.length === 2);
+				} else {
+					current.openers.set("r1", undefined);
+					await current.brief("r1", { conversationId: "c1" });
+					await until(() => current.ack("r1").length === 1);
+					// The ack comes before the session opens: without this wait a restart can end
+					// the old process before it reads this open, and one session/new goes missing.
+					await until(() => alignSession.mock.calls.length === 2);
+					current.wire.standIn.send({
+						v: 1,
+						type: "cancel",
+						requestId: "r1",
+						reason: "stopped",
+					});
+					await until(() => current.closedLine("r1") !== undefined);
+				}
+				expect(current.store.get("c1")).toBeUndefined();
+				if (then === "idle-closed") await idleClose(current, 2);
+				expect(restart).not.toHaveBeenCalled();
+				if (then === "restarted") await current.client.restartAdapter({ boundMs: 300_000 });
+				current.openers.set("r2", OPENER);
+				await current.brief("r2", { conversationId: "c1" });
+				await current.closed("r2");
+				expect(current.ack("r2")).toMatchObject([{ session: "fresh" }]);
+				expect(JSON.stringify(current.agent.calls("session/prompt")[1]?.params)).toContain(
+					"Can you check the Lisbon invoice?",
+				);
+				expect(current.agent.calls("session/resume")).toHaveLength(0);
+				expect(current.agent.calls("session/new")).toHaveLength(then === "open" ? 2 : 3);
+				expect(removeSession).not.toHaveBeenCalled();
+				expect(current.store.owed()).toEqual([]);
+				expect(current.store.get("c9")).toBeDefined();
+			});
+		}
+	}
+
+	for (const how of ["stop", "deadline"] as const) {
+		it(`sends no prompt after a ${how} that came while the prompt waited to be sent (#3769)`, async () => {
+			let checks = 0;
+			let release: (() => void) | undefined;
+			const confirmMode = async () => {
+				checks += 1;
+				// The first check is the open's; the second is the prompt's own.
+				if (checks === 2) await new Promise<void>((resolve) => (release = resolve));
+				return { confirmed: true };
+			};
+			rig = await AcpRig.start({ pkg: { confirmMode } });
+			const current = rig;
+			await current.brief("r1", { conversationId: "c1", ms: 60_000 });
+			await until(() => release !== undefined);
+			if (how === "stop") {
+				current.wire.standIn.send({ v: 1, type: "cancel", requestId: "r1", reason: "stopped" });
+			} else current.wire.clock.advance(60_000);
+			await until(() => current.closedLine("r1") !== undefined);
+			release?.();
+			// The conversation's next brief runs only after r1's turn ended.
+			await current.brief("r2", { conversationId: "c1" });
+			await current.closed("r2");
+			expect(current.closedLine("r1")).toMatchObject({
+				row: how === "stop" ? "cancelled" : "deadline",
+			});
+			expect(current.agent.calls("session/prompt")).toHaveLength(1);
+			expect(current.ack("r2")).toMatchObject([{ session: "fresh" }]);
+		});
+	}
+
+	it("asks for the history when the stopped request's resume fails and it opened a new session (#3767)", async () => {
+		rig = await AcpRig.start();
+		const current = rig;
+		await current.brief("r0", { conversationId: "c1" });
+		await current.closed("r0");
+		await idleClose(current, 1);
+		const id = await stoppedMidOpen(current, "session/resume");
+		current.openers.set("r2", OPENER);
+		await current.brief("r2", { conversationId: "c1" });
+		current.agent.send({ jsonrpc: "2.0", id, error: { code: -32603, message: "x" } });
+		await current.closed("r2");
+		expect(current.ack("r2")).toMatchObject([{ session: "fresh" }]);
+		expect(JSON.stringify(current.agent.calls("session/prompt")[1]?.params)).toContain(
+			"Can you check the Lisbon invoice?",
+		);
+	});
+
+	for (const method of ["session/new", "session/resume"] as const) {
+		it(`drops a stopped request's ${method} that answers after the next brief opened a new session (#3767)`, async () => {
+			rig = await AcpRig.start();
+			const current = rig;
+			if (method === "session/resume") {
+				await current.brief("r0", { conversationId: "c1" });
+				await current.closed("r0");
+				await idleClose(current, 1);
+			}
+			const prompts = current.agent.calls("session/prompt").length;
+			const closes = current.agent.calls("session/close").length;
+			const id = await stoppedMidOpen(current, method);
+			await current.agent.behave("session/prompt", { manual: true }, true);
+			await current.brief("r2", { conversationId: "c1" });
+			current.wire.clock.advance(25_000);
+			await until(() => current.agent.calls("session/prompt").length === prompts + 1);
+			const owe = vi.spyOn(current.store, "owe");
+			const kept = current.agent.promptSession(prompts);
+			current.agent.send({ jsonrpc: "2.0", id, result: { sessionId: "late" } });
+			await until(() => current.agent.calls("session/close").length === closes + 1);
+			current.agent.send({
+				jsonrpc: "2.0",
+				method: "session/update",
+				params: {
+					sessionId: kept,
+					update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "kept" } },
+				},
+			});
+			const prompt = current.agent.calls("session/prompt")[prompts];
+			current.agent.send({ jsonrpc: "2.0", id: prompt?.id, result: { stopReason: "end_turn" } });
+			expect(await current.closed("r2")).toMatchObject({ outcome: "answered" });
+			expect(current.posts("r2").map((post) => post.text)).toEqual(["kept"]);
+			expect(sessionOf(current, "c1")).toBe(kept);
+			// A removal may cost every conversation its session: never for one nobody prompted.
+			expect(owe).toHaveBeenCalledTimes(method === "session/new" ? 0 : 1);
+		});
+	}
 
 	it("keeps the map on a sign-in failure of a resume, reports it, and resumes once ready again", async () => {
 		const removed: string[] = [];
@@ -290,7 +485,7 @@ describe("the checks around every open and prompt", () => {
 		expect(current.agent.calls("session/set_mode")).toHaveLength(0);
 	});
 
-	it("refuses a session whose mode is not confirmed before a prompt, and opens it again next time", async () => {
+	it("refuses a session whose mode is not confirmed before a prompt, and starts fresh next time", async () => {
 		let answers = [true, false];
 		rig = await AcpRig.start({
 			pkg: { confirmMode: async () => ({ confirmed: answers.shift() ?? true }) },
@@ -310,7 +505,10 @@ describe("the checks around every open and prompt", () => {
 		answers = [];
 		await current.brief("r2", { conversationId: "c1" });
 		await current.closed("r2");
-		expect(current.agent.calls("session/resume")).toHaveLength(1);
+		// Never prompted, so it holds no history: the next brief asks for it, not a resume (#3767).
+		expect(current.ack("r2")).toMatchObject([{ session: "fresh" }]);
+		expect(current.agent.calls("session/resume")).toHaveLength(0);
+		expect(current.agent.calls("session/new")).toHaveLength(2);
 		expect(current.agent.calls("session/prompt")).toHaveLength(1);
 	});
 
@@ -394,7 +592,8 @@ describe("the checks around every open and prompt", () => {
 			"acp:session/new",
 			"pkg:confirmMode",
 			"pkg:alignSession",
-			"acp:session/resume",
+			// Never prompted, so the restarted adapter has nothing to resume (#3767).
+			"acp:session/new",
 			"pkg:confirmMode",
 			"pkg:alignSession",
 			"pkg:confirmMode",

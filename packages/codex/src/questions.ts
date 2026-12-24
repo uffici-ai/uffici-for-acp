@@ -1,10 +1,10 @@
 /**
- * Codex's question, read from the form elicitation its adapter sends (#3262 requirement
- * 10). Provisional, as the issue says: the shape is the pinned adapter's own builder of
- * a "request user input" form, read from its bundle (not run):
+ * Codex's own question, read from the form elicitation its adapter sends (#3262 requirement
+ * 10). A fallback: the instance's configuration switches Codex's question tools off and an
+ * agent asks with `uffici_ask` (#3766), so no form is expected while that switch holds. The
+ * shape was seen on the pinned pair, for its tool that waits and its tool that does not:
  *
- * - `mode: "form"`, `message: "Codex needs your input to continue."`, and
- *   `_meta.codex` on the request;
+ * - `mode: "form"` and `_meta.codex` on the request;
  * - `requestedSchema.properties`: one property per question, keyed by the question's
  *   id — `title` the question (else its header, else its id), `description` the header,
  *   `type: "string"`, `oneOf: [{const, title}]` its options when it has any (with the
@@ -43,7 +43,7 @@ export function mapQuestion(elicitation: Elicitation): MappedQuestion | undefine
 	if (codexMeta(elicitation) === undefined) return undefined;
 	const schema = elicitation.requestedSchema;
 	if (!isRecord(schema) || !isRecord(schema.properties)) return undefined;
-	const questions: { id: string; prompt: string; choices: string[] }[] = [];
+	const questions: { prompt: string; choices: string[] }[] = [];
 	for (const [id, property] of Object.entries(schema.properties)) {
 		if (!isRecord(property)) continue;
 		const meta = codexMeta(property);
@@ -62,12 +62,11 @@ export function mapQuestion(elicitation: Elicitation): MappedQuestion | undefine
 		const choices = options
 			.map((option) => str(option.title) || str(option.const))
 			.filter((choice) => choice !== "");
-		questions.push({ id, prompt, choices });
+		questions.push({ prompt, choices });
 	}
 	const [first, ...rest] = questions;
 	if (first === undefined) return undefined;
 	return {
-		id: first.id,
 		prompt: first.prompt,
 		choices: first.choices,
 		multiSelect: false,

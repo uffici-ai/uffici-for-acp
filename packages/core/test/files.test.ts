@@ -25,6 +25,12 @@ import {
 import type { HarnessPackage } from "../src/harness-package.ts";
 import { filesMoreLine, framePrompt } from "../src/prompt/frame.ts";
 import {
+	ASK_TOOL,
+	ASKED_ANSWER,
+	registerQuestionTool,
+	STILL_ATTACHING_SENTENCE,
+} from "../src/question-tool.ts";
+import {
 	NOT_AVAILABLE,
 	type PluginToolContext,
 	pluginToolHandler,
@@ -216,6 +222,34 @@ describe("uffici_upload and uffici_attach", () => {
 		const after = await pluginToolHandler("uffici_attach")?.({ path: "after.txt" }, value);
 		expect(after?.text).toContain(LATE_ATTACH_SENTENCE);
 		expect(sent).toHaveLength(1);
+	});
+
+	it("refuses a question while a file is still being attached, and takes it once it is (#3766)", async () => {
+		register();
+		const askPerson = vi.fn(() => true);
+		const restoreAsk = registerQuestionTool({ askPerson });
+		try {
+			let finishUpload: (answer: CallAnswer) => void = () => {};
+			const { value, sent } = context(() => ok({}));
+			value.call = async (op) => {
+				if (op === "files.folder") return { ok: true, payload: { path: folder } };
+				sent.push({ op, payload: {} });
+				return new Promise<CallAnswer>((resolve) => {
+					finishUpload = resolve;
+				});
+			};
+			const file = pluginToolHandler("uffici_attach")?.({ path: "a.txt" }, value);
+			await vi.waitFor(() => expect(sent).toHaveLength(1));
+			const ask = () => pluginToolHandler(ASK_TOOL)?.({ question: "Is this the one?" }, value);
+			expect((await ask())?.text).toContain(STILL_ATTACHING_SENTENCE);
+			expect(askPerson).not.toHaveBeenCalled();
+			finishUpload(ok({ ref: "ref-a", id: "id-a", name: "a.txt", size: 1 }));
+			await file;
+			expect(await ask()).toEqual(ASKED_ANSWER);
+			expect(takeAttachments("r1")).toHaveLength(1);
+		} finally {
+			restoreAsk();
+		}
 	});
 
 	it("holds the last slot for one of two attaches at once: the other is refused before it uploads", async () => {

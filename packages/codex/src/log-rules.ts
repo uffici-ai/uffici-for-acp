@@ -29,7 +29,8 @@ const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 /** The real path of `path`, or `path` itself when it cannot be resolved (not there yet). */
 function realPath(path: string): string {
 	try {
-		return realpathSync(path);
+		// Native: spelled as on disk, as the harness may print it (macOS ignores case).
+		return realpathSync.native(path);
 	} catch {
 		return path;
 	}

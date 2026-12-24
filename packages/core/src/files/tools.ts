@@ -64,6 +64,11 @@ const reserved = new Map<string, number>();
 /** Requests whose post was made: an attach for one is never kept (oldest forgotten first). */
 const ended = new Set<string>();
 
+/** Whether a file of this request is still being attached: ending the turn now would lose it. */
+export function attaching(requestId: string): boolean {
+	return reserved.has(requestId);
+}
+
 /** The attachments the turn's post carries; taken once, by the post, which ends the request. */
 export function takeAttachments(requestId: string): PendingAttachment[] {
 	const taken = pending.get(requestId) ?? [];

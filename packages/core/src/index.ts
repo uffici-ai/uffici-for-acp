@@ -49,6 +49,7 @@ export {
 	wireAddress,
 } from "./entry.ts";
 export * from "./harness-package.ts";
+export { LOCAL_POLICY_FILE, localPolicyFile } from "./local-policy.ts";
 export {
 	type LogLevel,
 	LogShipper,

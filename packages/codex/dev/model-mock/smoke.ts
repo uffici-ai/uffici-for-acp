@@ -56,12 +56,12 @@ function fail(message: string): never {
 	throw new Error(`mock:smoke: ${message}`);
 }
 
-/** Refuses a root under `/tmp` or the invoking user's real `~/.codex`. */
+/** Refuses a root under `/tmp`, `/var/tmp` or the invoking user's real `~/.codex`. */
 function checkRoot(root: string): void {
 	const real = realpathSync(root);
 	const codex = join(homedir(), ".codex");
 	const realCodex = existsSync(codex) ? realpathSync(codex) : codex;
-	for (const forbidden of ["/tmp", "/private/tmp", realCodex]) {
+	for (const forbidden of ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", realCodex]) {
 		if (real === forbidden || real.startsWith(`${forbidden}${sep}`)) {
 			fail(`refusing a temporary path under ${forbidden}`);
 		}

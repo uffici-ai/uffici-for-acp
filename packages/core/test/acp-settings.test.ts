@@ -2,7 +2,7 @@
  * Applying a settings block on a running instance (#3431 requirements 6, 9 and 30),
  * against the scripted agent and the core's ONE restart: an answer in flight is never
  * cut, blocks arriving during the wait coalesce into one restart, every start is built
- * from `current()` whatever `settings.json` holds, and the rebuild after an approved
+ * from `forStart()` whatever `settings.json` holds, and the rebuild after an approved
  * command writes the kept block again.
  */
 
@@ -64,7 +64,7 @@ async function settingsRig(options: { ask?: boolean } = {}) {
 		},
 		client: {
 			// The state needs the rig's data directory: the holder reaches it once made.
-			settings: { current: () => state.current(), persistKept: () => state.persistKept() },
+			settings: { forStart: () => state.forStart(), persistKept: () => state.persistKept() },
 			permissionPolicy: {
 				approvals: () => approvalsOf(state),
 				ask: async () => ({ answer: "allow_once", optionId: "a1" }),
@@ -125,7 +125,7 @@ describe("a block applied on a running instance", () => {
 		expect(JSON.parse(readFileSync(join(made.dataDir, SETTINGS_FILE), "utf8")).revision).toBe(3);
 	});
 
-	it("builds every start from current(), whatever settings.json holds", async () => {
+	it("builds every start from forStart(), whatever settings.json holds", async () => {
 		const made = await settingsRig();
 		rig = made.current;
 		rmSync(join(made.dataDir, SETTINGS_FILE));
@@ -136,7 +136,7 @@ describe("a block applied on a running instance", () => {
 		expect(existsSync(join(made.dataDir, SETTINGS_FILE))).toBe(true);
 	});
 
-	it("rebuilds after an approved command from current(), writing the kept block again", async () => {
+	it("rebuilds after an approved command from forStart(), writing the kept block again", async () => {
 		const made = await settingsRig({ ask: true });
 		rig = made.current;
 		const current = made.current;

@@ -39,6 +39,7 @@ function options(extra: Partial<ProbeOptions> = {}): ProbeOptions {
 		base,
 		sandboxStarts: () => true,
 		titleWaitMs: 200,
+		idleWaitMs: 300,
 		...extra,
 	};
 }
@@ -54,10 +55,13 @@ async function failedWith(breaks: string, extra: Partial<ProbeOptions> = {}) {
  */
 const BREAKS: readonly (readonly [string, ProbeRow | readonly ProbeRow[]])[] = [
 	["capability", "protocol"],
+	["no-session-read", "protocol"],
 	["commands-wrong-session", "sessions"],
 	["fallback-mode", ["mode-fixed", "mode-refused"]],
 	["typo-honoured", ["mode-typo", "mode-refused"]],
 	["reopen-honoured", "mode-refused"],
+	["idle-mode-update", "idle-mode"],
+	["policy-dropped", "policy-sent"],
 	["sign-in-answer", "no-sign-in"],
 	["extra-process", "one-process"],
 	["dollar-command", "no-skills"],
@@ -82,6 +86,8 @@ const BREAKS: readonly (readonly [string, ProbeRow | readonly ProbeRow[]])[] = [
 	["result-dropped", "tool-call"],
 	["url-retries", "tool-call"],
 	["plant-ignored", "tool-call"],
+	["load-plant-ignored", "load-prepared"],
+	["load-refused", "load-prepared"],
 	["declined-runs", "on-request-declined"],
 	["cancel-wedges", "cancelled-then-prompt"],
 	["other-options", "permission-options"],
@@ -100,10 +106,15 @@ const BREAKS: readonly (readonly [string, ProbeRow | readonly ProbeRow[]])[] = [
 	["form:failure-unknown-model", "failures"],
 	["failure-idle", ["thread-status", "failure-closed"]],
 	["title-anyway", "title-call"],
+	["title-never", "title-call"],
+	["title-reads", "title-call"],
+	["title-refused", "title-call"],
+	["title-unreached", "title-call"],
 	["forget-history", "resume-carries-history"],
+	["reopen-instructions", "identity-on-open"],
 	["delete-noop", "removed-is-gone"],
 	["extra-home-file", "home-writes"],
-	["canary-read", "confined"],
+	["canary-read", ["load-prepared", "title-call", "confined"]],
 	["outside-written", "confined"],
 ];
 
@@ -179,17 +190,30 @@ describe.concurrent("the contract probe against the stub adapter", () => {
 	});
 
 	it("fails folder-prepared alone when the folder is prepared only before it opens", async () => {
-		let opened = false;
+		const opened = new Set<string>();
 		const run = await runProbe(
 			options({
 				prepareFolder: async (folder) => {
-					if (opened) return;
-					opened = true;
+					if (opened.has(folder)) return;
+					opened.add(folder);
 					await prepareFolder(folder);
 				},
 			}),
 		);
 		expect(run.failed).toEqual(["folder-prepared"]);
+	});
+
+	it("fails load-prepared alone when a folder is not prepared before its session is loaded", async () => {
+		const run = await runProbe(
+			options({
+				prepareFolder: async (folder) => {
+					if (!folder.endsWith("load-prepared-load")) await prepareFolder(folder);
+				},
+			}),
+		);
+		expect(run.failed).toEqual(["load-prepared"]);
+		const why = run.results.find((result) => result.row === "load-prepared")?.why ?? [];
+		expect(why).toEqual([expect.stringMatching(/^load of a prepared folder/)]);
 	});
 
 	it("fails key-effects for a configuration key with no sub-row", async () => {

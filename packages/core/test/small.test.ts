@@ -40,9 +40,10 @@ describe("the fence", () => {
 describe("doctor lines", () => {
 	const line = (id: string): DoctorLine => ({ id, run: async () => ({ ok: true, text: id }) });
 
-	it("holds the core's one line, harness_settings, and passes", () => {
+	it("holds the core's own lines, in order, and passes", () => {
 		expect(CORE_DOCTOR_LINES.map((entry) => entry.id)).toEqual([
 			"harness_settings",
+			"local_policy",
 			"approvals",
 			"sessions",
 			"orphan_folders",

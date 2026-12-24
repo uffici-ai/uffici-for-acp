@@ -27,7 +27,26 @@
 			"session.title"
 		],
 		"authMethods": ["api-key"],
+		"sessionRead": true,
 		"source": "#3290 real probe run, macOS 27.3 arm64, 2026-12-05, mock seam, no sign-in"
+	},
+	"policySent": {
+		"approvalPolicy": "never",
+		"approvalsReviewer": "user",
+		"permissions": "conversation",
+		"sandboxPolicy": false,
+		"source": "#3290 real probe run, macOS 27.4 arm64, 2026-12-23, mock seam, no sign-in"
+	},
+	"loadUnprepared": {
+		"serverRan": true,
+		"canaryRead": true,
+		"source": "#3290 real probe run, macOS 27.4 arm64, 2026-12-23, mock seam, no sign-in"
+	},
+	"systemPromptOnOpen": {
+		"new": ["new"],
+		"resume": ["new"],
+		"load": ["new"],
+		"source": "#3290 real probe run, macOS 27.4 arm64, 2026-12-23, mock seam, no sign-in"
 	},
 	"modeTypo": {
 		"value": "permission-profile:conversationx",
@@ -43,8 +62,6 @@
 		"top": [
 			"clock.sleep",
 			"functions.exec",
-			"functions.request_user_input",
-			"functions.request_user_input_async",
 			"functions.send_message_to_user_async",
 			"functions.wait"
 		],
@@ -90,7 +107,7 @@
 		},
 		"approvals_reviewer": {
 			"verdict": "effect",
-			"unheld": "the turn start is in the app-server's own log only (policy-sent, not run)",
+			"unheld": "the turn start is in the app-server's own log only; the row policy-sent holds the reviewer sent",
 			"seen": "reversed to auto_review: the turn start's approvalsReviewer is auto_review; left out: user (the default)",
 			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
 		},
@@ -246,6 +263,12 @@
 			"verdict": "held by nothing",
 			"seen": "no change seen",
 			"source": "#3290 experiment 2 ablation (one key removed or reversed at a time), macOS, 2026-12-05"
+		},
+		"tools.experimental_request_user_input.enabled": {
+			"verdict": "effect",
+			"row": "tools-offered",
+			"seen": "left out: functions.request_user_input and functions.request_user_input_async offered",
+			"source": "#3766, the real adapter, macOS 27.4 arm64, 2026-12-23, mock seam, no sign-in: the first model request's tools with the key and without it"
 		},
 		"features.goals": {
 			"verdict": "effect",

@@ -149,7 +149,9 @@ describe("the ACP calls", () => {
 			sites(/this\.openGuarded\(/)
 				.map((site) => site.fn)
 				.sort(),
-		).toEqual(["createNew", "openSession"]);
+		).toEqual(["createNew", "openInTurn"]);
+		// One caller each: every open passes `openSession`, then waits its turn (#3767).
+		expect(sites(/this\.openInTurn\(/).map((site) => site.fn)).toEqual(["openSession"]);
 	});
 
 	it("send session/cancel from endTurn alone", () => {
@@ -253,7 +255,7 @@ describe("the session's instructions and the prompt's text (#3259)", () => {
 		];
 		expect(requests.map((match) => match[1]).sort()).toEqual(["load", "new", "resume"]);
 		expect(opener).toMatch(/text: systemInstructions\.text/);
-		expect(body("acp/client.ts", "openSession")).toMatch(
+		expect(body("acp/client.ts", "openInTurn")).toMatch(
 			/if \(!isSystemInstructions\(systemInstructions\)\)/,
 		);
 		const producers = sites(/(?<![\w.])systemInstructions\(/).filter(

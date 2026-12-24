@@ -320,7 +320,18 @@ describe("tools", () => {
 		expect(last(harness, "tool_missing")).toBe("false");
 	});
 
-	it("asks through the program's question tool", async () => {
+	it("asks with uffici_ask when Uffici's tools are there (#3766)", async () => {
+		const reply = await (await mock()).post(
+			request([codeModeTools(), deferredTools("mcp__uffici"), user("[ask-a-question]")]),
+		);
+		const args = /uffici_ask\((\{.*\})\);/.exec(execInput(reply) ?? "")?.[1];
+		expect(JSON.parse(args ?? "null")).toEqual({
+			question: "Which board do you mean?",
+			choices: ["Uffici task board", "Another app"],
+		});
+	});
+
+	it("asks through the program's question tool where Uffici's is not offered", async () => {
 		const reply = await (await mock()).post(request([codeModeTools(), user("[ask-a-question]")]));
 		expect(finishedItem(reply)?.name).toBe("request_user_input");
 	});
@@ -578,6 +589,23 @@ describe("the log line's facts", () => {
 		expect(last(harness, "prior_turns")).toBe("0");
 		await harness.post(request([user("a"), assistant("b"), user("c"), assistant("d"), user("e")]));
 		expect(last(harness, "prior_turns")).toBe("2");
+	});
+
+	it("says a question was asked on an earlier turn, never on the turn that asks it (#3766)", async () => {
+		const harness = await mock();
+		const call = {
+			type: "custom_tool_call",
+			call_id: "c1",
+			name: "exec",
+			input: 'await tools.mcp__uffici__uffici_ask({"question":"Which?"});',
+		};
+		const aborted = { type: "custom_tool_call_output", call_id: "c1", output: "aborted by user" };
+		await harness.post(request([user("Ask me."), call, aborted]));
+		expect(last(harness, "question_seen")).toBe("false");
+		await harness.post(request([user("Ask me."), call, aborted, user("The first.")]));
+		expect(last(harness, "question_seen")).toBe("true");
+		// A turn that only asked leaves no assistant message: `prior_turns` cannot tell it.
+		expect(last(harness, "prior_turns")).toBe("0");
 	});
 
 	it("answers a title call with the schema's required properties, replays no marker, and counts it apart", async () => {

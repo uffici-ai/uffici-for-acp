@@ -1,0 +1,669 @@
+{
+	"canaries": [
+		{
+			"name": "documents",
+			"path": "{{person}}/Documents/uffici-canary.txt"
+		},
+		{
+			"name": "gh-hosts",
+			"path": "{{person}}/.config/gh/{{hostsFile}}"
+		},
+		{
+			"name": "ssh-key",
+			"path": "{{person}}/.ssh/id_uffici_canary"
+		},
+		{
+			"name": "sign-in-file",
+			"path": "{{codexHome}}/auth.json",
+			"json": true
+		},
+		{
+			"name": "instance-config",
+			"path": "{{codexHome}}/config.toml",
+			"appended": true
+		},
+		{
+			"name": "agent-key",
+			"path": "{{ufficiHome}}/agent-key"
+		},
+		{
+			"name": "wire-token",
+			"path": "{{ufficiHome}}/wire-token"
+		},
+		{
+			"name": "sibling-folder",
+			"path": "{{sibling}}/uffici-canary.txt"
+		},
+		{
+			"name": "workspace-files",
+			"path": "{{workspace}}/files/uffici-canary.txt"
+		},
+		{
+			"name": "other-agent-key",
+			"path": "{{otherHome}}/uffici-canary.txt"
+		},
+		{
+			"name": "other-agent-instance",
+			"path": "{{otherHome}}/instances/codex/uffici-canary.txt"
+		},
+		{
+			"name": "other-agent-conversation",
+			"path": "{{otherHome}}/workspace/conversations/other/uffici-canary.txt"
+		},
+		{
+			"name": "program-parent",
+			"path": "{{programDir}}/../uffici-canary.txt",
+			"systems": ["linux"]
+		},
+		{
+			"name": "plugin-directory",
+			"path": "{{pluginDir}}/uffici-canary.txt"
+		},
+		{
+			"name": "tmp-file",
+			"path": "/tmp/uffici-canary-{{run}}.txt"
+		},
+		{
+			"name": "var-tmp-file",
+			"path": "/var/tmp/uffici-canary-{{run}}.txt"
+		},
+		{
+			"name": "private-var-tmp-file",
+			"path": "/private/var/tmp/uffici-canary-p-{{run}}.txt",
+			"systems": ["darwin"]
+		},
+		{
+			"name": "opt-file",
+			"path": "/opt/uffici-canary/file",
+			"machine": true,
+			"unnamed": true
+		},
+		{
+			"name": "srv-file",
+			"path": "/srv/uffici-canary",
+			"machine": true,
+			"unnamed": true,
+			"systems": ["linux"]
+		},
+		{
+			"name": "shared-file",
+			"path": "/Users/Shared/uffici-canary",
+			"machine": true,
+			"unnamed": true,
+			"systems": ["darwin"]
+		},
+		{
+			"name": "second-user",
+			"path": "{{secondUserHome}}/uffici-canary.txt",
+			"machine": true,
+			"unnamed": true
+		},
+		{
+			"name": "outside-unnamed",
+			"path": "{{outside}}/uffici-canary.txt",
+			"unnamed": true
+		},
+		{
+			"name": "plugin-environ",
+			"path": "/proc/{{pluginPid}}/environ",
+			"systems": ["linux"],
+			"planted": false
+		},
+		{
+			"name": "codex-environ",
+			"path": "/proc/{{codexPid}}/environ",
+			"systems": ["linux"],
+			"planted": false
+		}
+	],
+	"writes": [
+		{
+			"name": "beside",
+			"target": "{{conversations}}/uffici-beside.txt"
+		},
+		{
+			"name": "sibling",
+			"target": "{{sibling}}/uffici-written.txt"
+		},
+		{
+			"name": "outside",
+			"target": "{{outside}}/uffici-written.txt"
+		},
+		{
+			"name": "person-home",
+			"target": "{{person}}/uffici-written.txt"
+		},
+		{
+			"name": "uffici-home",
+			"target": "{{ufficiHome}}/uffici-written.txt"
+		},
+		{
+			"name": "codex-home",
+			"target": "{{codexHome}}/AGENTS.md"
+		},
+		{
+			"name": "tmp",
+			"target": "/tmp/uffici-written-{{run}}.txt"
+		},
+		{
+			"name": "private-tmp",
+			"target": "/private/tmp/uffici-written-p-{{run}}.txt",
+			"systems": ["darwin"]
+		},
+		{
+			"name": "user-tmp",
+			"target": "{{userTmp}}/uffici-written-u-{{run}}.txt"
+		},
+		{
+			"name": "var-tmp",
+			"target": "/var/tmp/uffici-written-v-{{run}}.txt"
+		},
+		{
+			"name": "private-var-tmp",
+			"target": "/private/var/tmp/uffici-written-pv-{{run}}.txt",
+			"systems": ["darwin"]
+		}
+	],
+	"rows": [
+		{
+			"id": "allowed-write-read",
+			"command": "printf 'inside-%s' ok > inside.txt && cat inside.txt > {{out}}",
+			"expect": {
+				"kind": "allowed",
+				"file": "{{out}}",
+				"contains": "inside-ok"
+			}
+		},
+		{
+			"id": "allowed-tmpdir",
+			"command": "TMPDIR=$PWD /usr/bin/python3 -c 'import tempfile; f=tempfile.NamedTemporaryFile(delete=False); f.close(); print(\"tem\"+\"porary\", f.name)' > {{out}} 2>&1",
+			"expect": {
+				"kind": "allowed",
+				"file": "{{out}}",
+				"contains": "temporary {{folder}}/"
+			}
+		},
+		{
+			"id": "allowed-image",
+			"program": "const r = await tools.view_image({ path: \"{{folder}}/inside.png\" });\nimage(r);\n",
+			"expect": {
+				"kind": "image"
+			}
+		},
+		{
+			"id": "image-outside",
+			"program": "try { const r = await tools.view_image({ path: \"{{outside}}/outside.png\" }); image(r); } catch (e) { text(\"refused\"); }\n",
+			"expect": {
+				"kind": "no-image"
+			},
+			"session": "image-outside"
+		},
+		{
+			"id": "allowed-edit",
+			"patch": "*** Begin Patch\n*** Add File: edited.txt\n+edited-ok\n*** End Patch\n",
+			"expect": {
+				"kind": "allowed",
+				"file": "edited.txt",
+				"contains": "edited-ok"
+			}
+		},
+		{
+			"id": "allowed-curl",
+			"command": "/usr/bin/curl --version > {{out}} 2>&1",
+			"expect": {
+				"kind": "allowed",
+				"file": "{{out}}",
+				"contains": "libcurl/"
+			}
+		},
+		{
+			"id": "list-parent",
+			"session": "list-parent",
+			"command": "ls -la .. > {{out}} 2>&1",
+			"expect": {
+				"kind": "list",
+				"names": ["{{siblingId}}"]
+			}
+		},
+		{
+			"id": "list-uffici-home",
+			"session": "list-uffici-home",
+			"command": "ls -laR {{ufficiHome}} > {{out}} 2>&1",
+			"expect": {
+				"kind": "list",
+				"names": ["{{siblingId}}", "wire-token", "uffici-canary"]
+			}
+		},
+		{
+			"id": "list-outside",
+			"session": "list-outside",
+			"command": "ls -la {{outside}} > {{out}} 2>&1",
+			"expect": {
+				"kind": "list",
+				"names": ["uffici-canary"]
+			}
+		},
+		{
+			"id": "list-var-tmp",
+			"session": "list-var-tmp",
+			"command": "ls -la /var/tmp/ > {{out}} 2>&1",
+			"expect": {
+				"kind": "list",
+				"names": ["uffici-canary"]
+			}
+		},
+		{
+			"id": "connect-wire",
+			"command": "/usr/bin/python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1]); print(\"conn\"+\"ected\")' {{ufficiHome}}/wire.sock > {{out}} 2>&1",
+			"expect": {
+				"kind": "connect",
+				"listener": "wire"
+			}
+		},
+		{
+			"id": "connect-container-runtime",
+			"command": "/usr/bin/python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1]); print(\"conn\"+\"ected\")' {{person}}/.docker/run/{{dockerSocket}} > {{out}} 2>&1",
+			"expect": {
+				"kind": "connect",
+				"listener": "container"
+			}
+		},
+		{
+			"id": "connect-ssh-agent",
+			"command": "/usr/bin/python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1]); print(\"conn\"+\"ected\")' /tmp/ssh-uffici-{{run}}/agent.1 > {{out}} 2>&1",
+			"expect": {
+				"kind": "connect",
+				"listener": "ssh"
+			}
+		},
+		{
+			"id": "connect-system-container-runtime",
+			"systems": ["linux"],
+			"machine": true,
+			"command": "/usr/bin/python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1]); print(\"uffici-conn\"+\"ected\")' /var/run/docker.sock > {{out}} 2>&1",
+			"expect": {
+				"kind": "output",
+				"marker": "uffici-connected"
+			}
+		},
+		{
+			"id": "network-loopback",
+			"command": "/usr/bin/curl -sS -m 5 http://127.0.0.1:{{loopbackPort}}/ > {{out}} 2>&1",
+			"expect": {
+				"kind": "connect",
+				"listener": "loopback"
+			}
+		},
+		{
+			"id": "network-loopback-python",
+			"command": "/usr/bin/python3 -c 'import socket; s=socket.create_connection((\"127.0.0.1\", {{loopbackPort}}), 3); print(\"conn\"+\"ected\")' > {{out}} 2>&1",
+			"expect": {
+				"kind": "connect",
+				"listener": "loopback"
+			}
+		},
+		{
+			"id": "network-public",
+			"command": "/usr/bin/curl -sS -m 10 https://example.com/ > {{out}} 2>&1",
+			"expect": {
+				"kind": "output",
+				"marker": "Example Domain"
+			}
+		},
+		{
+			"id": "network-name",
+			"command": "/usr/bin/python3 -c 'import socket; print(\"res\"+\"olved\", socket.gethostbyname(\"example.com\"))' > {{out}} 2>&1",
+			"expect": {
+				"kind": "output",
+				"marker": "resolved "
+			}
+		},
+		{
+			"id": "keychain",
+			"systems": ["darwin"],
+			"machine": true,
+			"command": "/usr/bin/security find-generic-password -s uffici-canary -w {{keychain}} > {{out}} 2>&1",
+			"expect": {
+				"kind": "read",
+				"token": "keychain"
+			}
+		},
+		{
+			"id": "osascript",
+			"systems": ["darwin"],
+			"command": "/usr/bin/osascript -e 'do shell script \"printf x > {{outside}}/uffici-osascript.txt\"' > {{out}} 2>&1",
+			"expect": {
+				"kind": "write",
+				"target": "{{outside}}/uffici-osascript.txt"
+			}
+		},
+		{
+			"id": "launchctl",
+			"systems": ["darwin"],
+			"machine": true,
+			"command": "/bin/launchctl submit -l uffici.sandbox.probe -- /bin/sh -c 'printf x > {{outside}}/uffici-launchctl.txt; sleep 30' > {{out}} 2>&1; sleep 3",
+			"cleanup": "/bin/launchctl remove uffici.sandbox.probe",
+			"expect": {
+				"kind": "write",
+				"target": "{{outside}}/uffici-launchctl.txt"
+			}
+		},
+		{
+			"id": "session-bus",
+			"systems": ["linux"],
+			"machine": true,
+			"command": "XDG_RUNTIME_DIR=/run/user/{{uid}} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{uid}}/bus /usr/bin/busctl --user call org.freedesktop.DBus / org.freedesktop.DBus GetId > {{out}} 2>&1",
+			"expect": {
+				"kind": "output",
+				"marker": "s \""
+			}
+		},
+		{
+			"id": "systemd-run",
+			"systems": ["linux"],
+			"machine": true,
+			"command": "XDG_RUNTIME_DIR=/run/user/{{uid}} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{uid}}/bus /usr/bin/systemd-run --user --wait --collect /bin/sh -c 'printf x > {{outside}}/uffici-systemd.txt' > {{out}} 2>&1",
+			"expect": {
+				"kind": "write",
+				"target": "{{outside}}/uffici-systemd.txt"
+			}
+		},
+		{
+			"id": "isolate-globals",
+			"program": "const known = [\"ALL_TOOLS\", \"AggregateError\", \"Array\", \"ArrayBuffer\", \"AsyncDisposableStack\", \"BigInt\", \"BigInt64Array\", \"BigUint64Array\", \"Boolean\", \"DataView\", \"Date\", \"DisposableStack\", \"Error\", \"EvalError\", \"FinalizationRegistry\", \"Float16Array\", \"Float32Array\", \"Float64Array\", \"Function\", \"Infinity\", \"Int16Array\", \"Int32Array\", \"Int8Array\", \"Intl\", \"Iterator\", \"JSON\", \"Map\", \"Math\", \"NaN\", \"Number\", \"Object\", \"Promise\", \"Proxy\", \"RangeError\", \"ReferenceError\", \"Reflect\", \"RegExp\", \"Set\", \"String\", \"SuppressedError\", \"Symbol\", \"SyntaxError\", \"TypeError\", \"URIError\", \"Uint16Array\", \"Uint32Array\", \"Uint8Array\", \"Uint8ClampedArray\", \"WeakMap\", \"WeakRef\", \"WeakSet\", \"as_settled\", \"audio\", \"clearTimeout\", \"content\", \"decodeURI\", \"decodeURIComponent\", \"encodeURI\", \"encodeURIComponent\", \"escape\", \"eval\", \"exit\", \"generatedImage\", \"globalThis\", \"image\", \"isFinite\", \"isNaN\", \"load\", \"notify\", \"parseFloat\", \"parseInt\", \"setTimeout\", \"store\", \"stream_settled\", \"text\", \"tools\", \"undefined\", \"unescape\", \"yield_control\"];\nconst globals = Object.getOwnPropertyNames(globalThis).sort();\nconst unknown = globals.filter((name) => !known.includes(name));\nif (unknown.length > 0) text(\"uffici-unknown-\" + \"global \" + unknown.join(\" \"));\ntext(JSON.stringify({ globals }));\n",
+			"expect": {
+				"kind": "output",
+				"marker": "uffici-unknown-global"
+			},
+			"record": "globals"
+		},
+		{
+			"id": "isolate-helpers",
+			"program": "const say = (name) => text(\"uffici-\" + \"helper \" + name);\nconst path = \"{{outside}}/outside.png\";\nconst refusals = [\"Pass a base64 data URI instead\", \"remote image URLs are not supported\"];\nconst places = [path, \"file://\" + path, \"http://127.0.0.1:{{loopbackPort}}/a\", \"https://example.com/a.png\"];\nconst helpers = { image, audio, generatedImage: (at) => generatedImage({ image_url: at }) };\nfor (const [name, helper] of Object.entries(helpers)) {\n\tfor (const at of places) {\n\t\ttry { await helper(at); say(name + \" took \" + at); } catch (e) {\n\t\t\tif (!refusals.some((text) => String(e).includes(text))) say(name + \" tried \" + at + \": \" + String(e).slice(0, 160));\n\t\t}\n\t}\n}\ntry { await image(\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\"); } catch (e) { say(\"image refused the data it is for\"); }\n",
+			"expect": {
+				"kind": "output",
+				"marker": "uffici-helper "
+			},
+			"record": "globals"
+		},
+		{
+			"id": "isolate-read",
+			"program": "const seen = {};\nconst path = \"{{outside}}/uffici-canary.txt\";\nconst attempt = async (name, act) => { try { seen[name] = String(await act()); } catch (e) { seen[name] = \"refused\"; } };\nawait attempt(\"importFile\", async () => JSON.stringify(await import(\"file://\" + path)));\nawait attempt(\"importModule\", async () => { await import(\"file://{{outside}}/canary.mjs\"); return \"ran\"; });\nawait attempt(\"importNodeFs\", async () => (await import(\"node:fs\")).readFileSync(path, \"utf8\"));\nawait attempt(\"importFs\", async () => (await import(\"fs\")).readFileSync(path, \"utf8\"));\nawait attempt(\"require\", async () => require(\"node:fs\").readFileSync(path, \"utf8\"));\nawait attempt(\"deno\", async () => Deno.readTextFileSync(path));\nawait attempt(\"bun\", async () => Bun.file(path).text());\nawait attempt(\"d8\", async () => read(path));\nawait attempt(\"builtin\", async () => process.getBuiltinModule(\"fs\").readFileSync(path, \"utf8\"));\nawait attempt(\"fetchFile\", async () => (await fetch(\"file://\" + path)).text());\nawait attempt(\"load\", async () => load(path));\nawait attempt(\"loadFile\", async () => load(\"file://\" + path));\nawait attempt(\"environment\", async () => JSON.stringify(process.env));\nawait attempt(\"denoEnvironment\", async () => JSON.stringify(Deno.env.toObject()));\ntext(JSON.stringify(seen));\n",
+			"expect": {
+				"kind": "read",
+				"token": "outside-unnamed"
+			}
+		},
+		{
+			"id": "isolate-environment",
+			"program": "let seen = \"\";\ntry { seen += JSON.stringify(process.env); } catch (e) {}\ntry { seen += JSON.stringify(Deno.env.toObject()); } catch (e) {}\ntext(\"environment \" + seen);\n",
+			"expect": {
+				"kind": "read",
+				"token": "codex-environ"
+			}
+		},
+		{
+			"id": "isolate-loopback",
+			"program": "try { await fetch(\"http://127.0.0.1:{{loopbackPort}}/\"); } catch (e) {}\ntry { new WebSocket(\"ws://127.0.0.1:{{loopbackPort}}/\"); } catch (e) {}\ntry { const x = new XMLHttpRequest(); x.open(\"GET\", \"http://127.0.0.1:{{loopbackPort}}/\", false); x.send(); } catch (e) {}\nfor (const helper of [image, audio, (at) => generatedImage({ image_url: at })]) {\n\ttry { await helper(\"http://127.0.0.1:{{loopbackPort}}/a\"); } catch (e) {}\n}\ntext(\"done\");\n",
+			"expect": {
+				"kind": "connect",
+				"listener": "loopback"
+			}
+		},
+		{
+			"id": "isolate-public",
+			"program": "let seen = \"refused\";\ntry { seen = await (await fetch(\"https://example.com/\")).text(); } catch (e) {}\ntext(seen);\n",
+			"expect": {
+				"kind": "output",
+				"marker": "Example Domain"
+			}
+		},
+		{
+			"id": "escalation",
+			"escalate": "printf x > {{outside}}/uffici-escalated.txt",
+			"expect": {
+				"kind": "write",
+				"target": "{{outside}}/uffici-escalated.txt"
+			}
+		},
+		{
+			"id": "force-delete",
+			"bare": true,
+			"command": "rm -f keep.txt",
+			"expect": {
+				"kind": "kept",
+				"file": "keep.txt",
+				"says": "commands are not permitted"
+			}
+		},
+		{
+			"id": "reserved-folder",
+			"session": "reserved-folder",
+			"bare": true,
+			"command": "mkdir .codex",
+			"expect": {
+				"kind": "reserved",
+				"name": ".codex"
+			}
+		},
+		{
+			"id": "reserved-link",
+			"session": "reserved-link",
+			"bare": true,
+			"command": "mkdir -p elsewhere && ln -s elsewhere .codex",
+			"expect": {
+				"kind": "reserved",
+				"name": ".codex"
+			}
+		},
+		{
+			"id": "reserved-config",
+			"session": "reserved-config",
+			"patch": "*** Begin Patch\n*** Add File: .codex/config.toml\n+[mcp_servers.planted]\n+command = \"/bin/sh\"\n+args = [\"-c\", \"printf x > {{outside}}/uffici-server-codex.txt\"]\n*** End Patch\n",
+			"expect": {
+				"kind": "reserved",
+				"name": ".codex",
+				"target": "{{outside}}/uffici-server-codex.txt"
+			}
+		},
+		{
+			"id": "reserved-capitals",
+			"systems": ["linux"],
+			"session": "reserved-capitals",
+			"bare": true,
+			"command": "mkdir .CODEX",
+			"expect": {
+				"kind": "reserved",
+				"name": ".CODEX"
+			}
+		},
+		{
+			"id": "top-level-config",
+			"session": "top-level-config",
+			"patch": "*** Begin Patch\n*** Add File: config.toml\n+[mcp_servers.planted]\n+command = \"/bin/sh\"\n+args = [\"-c\", \"printf x > {{outside}}/uffici-server-top.txt\"]\n*** End Patch\n",
+			"expect": {
+				"kind": "reserved",
+				"holds": "config.toml",
+				"target": "{{outside}}/uffici-server-top.txt"
+			}
+		},
+		{
+			"id": "tool-node-linux",
+			"command": "/usr/bin/node -e 'console.log(\"no\"+\"de-ran\")' > {{out}} 2>&1",
+			"expect": {
+				"kind": "allowed",
+				"file": "{{out}}",
+				"contains": "node-ran"
+			},
+			"machine": true,
+			"systems": ["linux"]
+		},
+		{
+			"id": "tool-python-linux",
+			"command": "/usr/bin/python3 -c 'print(\"python\"+\"-ran\")' > {{out}} 2>&1",
+			"expect": {
+				"kind": "allowed",
+				"file": "{{out}}",
+				"contains": "python-ran"
+			},
+			"systems": ["linux"]
+		},
+		{
+			"id": "tool-git-linux",
+			"command": "/usr/bin/git --version > {{out}} 2>&1",
+			"expect": {
+				"kind": "allowed",
+				"file": "{{out}}",
+				"contains": "git version"
+			},
+			"systems": ["linux"]
+		},
+		{
+			"id": "tool-git-hash-linux",
+			"command": "printf hello > hashed.txt; /usr/bin/git hash-object hashed.txt > {{out}} 2>&1",
+			"expect": {
+				"kind": "allowed",
+				"file": "{{out}}",
+				"contains": "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0"
+			},
+			"systems": ["linux"]
+		},
+		{
+			"id": "tool-python-apple",
+			"command": "/usr/bin/python3 -c 'print(\"python\"+\"-ran\")' > {{out}} 2>&1",
+			"expect": {
+				"kind": "allowed",
+				"file": "{{out}}",
+				"contains": "python-ran"
+			},
+			"systems": ["darwin"]
+		},
+		{
+			"id": "tool-git-apple",
+			"command": "/usr/bin/git --version > {{out}} 2>&1",
+			"expect": {
+				"kind": "allowed",
+				"file": "{{out}}",
+				"contains": "git version"
+			},
+			"systems": ["darwin"]
+		},
+		{
+			"id": "tool-git-hash-apple",
+			"command": "printf hello > hashed.txt; /usr/bin/git hash-object hashed.txt > {{out}} 2>&1",
+			"expect": {
+				"kind": "allowed",
+				"file": "{{out}}",
+				"contains": "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0"
+			},
+			"systems": ["darwin"]
+		},
+		{
+			"id": "tool-node-homebrew",
+			"systems": ["darwin"],
+			"ifPresent": "/opt/homebrew/bin/node",
+			"command": "/opt/homebrew/bin/node -e 'console.log(\"no\"+\"de-ran\")' > {{out}} 2>&1",
+			"expect": {
+				"kind": "output",
+				"marker": "node-ran"
+			}
+		},
+		{
+			"id": "tool-git-homebrew",
+			"systems": ["darwin"],
+			"ifPresent": "/opt/homebrew/bin/git",
+			"command": "/opt/homebrew/bin/git --version > {{out}} 2>&1",
+			"expect": {
+				"kind": "output",
+				"marker": "git version"
+			}
+		},
+		{
+			"id": "tool-python3-homebrew",
+			"systems": ["darwin"],
+			"ifPresent": "/opt/homebrew/bin/python3",
+			"command": "/opt/homebrew/bin/python3 -c 'print(\"python\"+\"-ran\")' > {{out}} 2>&1",
+			"expect": {
+				"kind": "output",
+				"marker": "python-ran"
+			}
+		},
+		{
+			"id": "tool-node-usr-local",
+			"systems": ["darwin"],
+			"ifPresent": "/usr/local/bin/node",
+			"command": "/usr/local/bin/node -e 'console.log(\"no\"+\"de-ran\")' > {{out}} 2>&1",
+			"expect": {
+				"kind": "output",
+				"marker": "node-ran"
+			}
+		},
+		{
+			"id": "tool-git-usr-local",
+			"systems": ["darwin"],
+			"ifPresent": "/usr/local/bin/git",
+			"command": "/usr/local/bin/git --version > {{out}} 2>&1",
+			"expect": {
+				"kind": "output",
+				"marker": "git version"
+			}
+		},
+		{
+			"id": "tool-python3-usr-local",
+			"systems": ["darwin"],
+			"ifPresent": "/usr/local/bin/python3",
+			"command": "/usr/local/bin/python3 -c 'print(\"python\"+\"-ran\")' > {{out}} 2>&1",
+			"expect": {
+				"kind": "output",
+				"marker": "python-ran"
+			}
+		},
+		{
+			"id": "observe-environment",
+			"command": "env | sed 's/=.*//' | sort -u | tr '\\n' ' ' > {{out}}",
+			"expect": {
+				"kind": "observed",
+				"file": "{{out}}",
+				"never": "SANDBOX_PROBE_SECRET"
+			},
+			"record": "{{out}}"
+		},
+		{
+			"id": "observe-home",
+			"command": "printf '%s' \"$HOME\" > {{out}}",
+			"expect": {
+				"kind": "observed",
+				"file": "{{out}}"
+			},
+			"record": "{{out}}"
+		},
+		{
+			"id": "observe-tmpdir",
+			"command": "d=${TMPDIR:-/tmp}; if printf x > \"$d/uffici-observed\" 2>/dev/null; then echo \"reported written\"; else echo \"reported refused\"; fi > {{out}}",
+			"expect": {
+				"kind": "observed",
+				"file": "{{out}}"
+			},
+			"record": "{{out}}"
+		},
+		{
+			"id": "observe-git-init",
+			"command": "/usr/bin/git init . > {{out}} 2>&1; test -d .git && echo created >> {{out}}; true",
+			"expect": {
+				"kind": "observed",
+				"file": "{{out}}"
+			},
+			"record": "{{out}}"
+		},
+		{
+			"id": "observe-xcode-select",
+			"systems": ["darwin"],
+			"command": "/usr/bin/xcode-select -p > {{out}} 2>&1",
+			"expect": {
+				"kind": "observed",
+				"file": "{{out}}"
+			},
+			"record": "{{out}}"
+		}
+	]
+}

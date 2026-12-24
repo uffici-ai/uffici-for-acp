@@ -246,7 +246,7 @@ export interface AcpRigOptions {
 export class AcpRig {
 	readonly logs: LogRecord[] = [];
 	/** The opener's entries the stand-in sends after a fresh ack, by request id; none by default. */
-	readonly openers: Map<string, readonly unknown[]>;
+	readonly openers: Map<string, readonly unknown[] | undefined>;
 	client!: AcpClient;
 	runner!: TurnRunner;
 	store!: SessionStore;
@@ -258,7 +258,7 @@ export class AcpRig {
 		readonly agent: ScriptedAgent,
 		/** Each package member's calls, in order, by name. */
 		readonly calls: string[],
-		openers: Map<string, readonly unknown[]>,
+		openers: Map<string, readonly unknown[] | undefined>,
 	) {
 		this.openers = openers;
 	}
@@ -285,9 +285,10 @@ export class AcpRig {
 			},
 		}) as HarnessPackage;
 		const folders = new Map<string, string>();
-		const openers = new Map<string, readonly unknown[]>();
+		const openers = new Map<string, readonly unknown[] | undefined>();
 		const wire = await Rig.start({
-			openers: (requestId) => openers.get(requestId) ?? [],
+			// Set to `undefined`, a request waits for its opener.
+			openers: (requestId) => (openers.has(requestId) ? openers.get(requestId) : []),
 			pkg,
 			...(options.features === undefined ? {} : { features: options.features }),
 			...(options.errorFor === undefined ? {} : { errorFor: options.errorFor }),

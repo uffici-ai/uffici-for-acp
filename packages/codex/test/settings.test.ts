@@ -5,6 +5,7 @@
  */
 
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -284,6 +285,43 @@ describe("the fixed deny roots (#3673)", () => {
 				{ place, userHome },
 			).write[0]?.state,
 		).toBe("in_force");
+	});
+});
+
+describe("a folder typed in another letter case (#3774)", () => {
+	it("🔴 meets its deny root wherever the file system ignores case", async (context) => {
+		const { rig, root, userHome } = await folderRig();
+		made.push(rig.root);
+		// Only such a file system (macOS's) opens the folder by this name at all.
+		if (!existsSync(join(userHome, ".SSH"))) return context.skip();
+		const verdicts = checkExtraFolders(
+			{
+				...DEFAULT_SETTINGS,
+				"sandbox.extraReadFolders": [join(userHome, "projects", "SITE")],
+				"sandbox.extraWriteFolders": [join(userHome, ".SSH"), join(userHome, ".Codex")],
+			},
+			{ place: placeOf(rig, root), userHome },
+		);
+		expect(verdicts.write).toEqual([
+			{ index: 0, state: "refused", reason: "denied_root" },
+			{ index: 1, state: "refused", reason: "denied_root" },
+		]);
+		// An allowed one reaches the sandbox as it is spelled on disk.
+		expect(verdicts.read).toEqual([
+			{ index: 0, state: "in_force", resolved: join(userHome, "projects", "site") },
+		]);
+	});
+
+	it("🔴 is resolved by the native call alone, on every system (static)", () => {
+		for (const file of [
+			"../src/settings.ts",
+			"../src/log-rules.ts",
+			"../../core/src/local-policy.ts",
+		]) {
+			const text = readFileSync(new URL(file, import.meta.url), "utf8");
+			expect(text.match(/realpathSync\.native\(/g)?.length ?? 0, file).toBeGreaterThan(0);
+			expect(text.match(/realpathSync\(/g), file).toBe(null);
+		}
 	});
 });
 

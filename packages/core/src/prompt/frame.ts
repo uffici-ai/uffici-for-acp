@@ -64,7 +64,7 @@ export type PromptPart =
 	| { readonly kind: "reason"; readonly reason: string; readonly changed?: readonly string[] }
 	/** The conversation's earlier entries, for a session opened fresh. */
 	| { readonly kind: "opener"; readonly entries: readonly unknown[] }
-	/** The current system-side block, for a session opened before it changed. */
+	/** The current limits hint and system-side block, for a session whose history holds others. */
 	| { readonly kind: "context_change"; readonly block: string }
 	/** What memory recalled (#3262). */
 	| { readonly kind: "recall"; readonly text: string }

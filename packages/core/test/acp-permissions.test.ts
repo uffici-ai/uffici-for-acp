@@ -364,6 +364,34 @@ describe("the permission seam under `ask`", () => {
 		expect(rig.posts("r1").map((post) => post.text)).toEqual(["first\n\nsecond"]);
 	});
 
+	it("says changed instructions again when the turn that carried them ended in a relay (#3765)", async () => {
+		rig = await AcpRig.start({
+			pkg: { ...pkgWith("command", { endTurn: true }), limitsHint: "OLD-MARKER" },
+			client: {
+				permissionPolicy: policy({ answer: "end_turn", relay: "The person said: not now." }),
+			},
+		});
+		const current = rig;
+		await current.brief("r1", { conversationId: "c1" });
+		await current.closed("r1");
+		(current.pkg as { limitsHint: string }).limitsHint = "NEW-MARKER";
+		await current.client.restartAdapter({ boundMs: 300_000 });
+		await current.agent.behave(
+			"session/prompt",
+			{ steps: [permission(), { waitCancel: {} }] },
+			true,
+		);
+		for (const id of ["r2", "r3"]) {
+			await current.brief(id, { conversationId: "c1" });
+			await current.closed(id);
+		}
+		// r1, r2 (cancelled for the relay), the relay prompt, r3.
+		const said = current.agent
+			.calls("session/prompt")
+			.map((call) => JSON.stringify(call.params).includes("uffici-part:context_change:"));
+		expect(said).toEqual([false, true, false, true]);
+	});
+
 	/** A rig whose policy allows once, whose package records each start's settings, and whose drift check the test can make throw. */
 	async function y4Rig(
 		answer: HarnessRequestAnswer,
@@ -371,7 +399,7 @@ describe("the permission seam under `ask`", () => {
 	) {
 		const persistKept = vi.fn(async () => {});
 		let revision = 0;
-		const settings = { current: () => ({ model: `m${++revision}` }), persistKept };
+		const settings = { forStart: () => ({ model: `m${++revision}` }), persistKept };
 		const started: unknown[] = [];
 		const drift = { throws: false };
 		const failStart = { throws: false };

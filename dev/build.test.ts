@@ -114,8 +114,8 @@ describe("the staged asset", () => {
 				encoding: "utf8",
 			});
 		const preflight = run("preflight.js");
-		// 0 here, or a missing sandbox prerequisite on a machine without one: never a crash.
-		expect([0, 21, 24]).toContain(preflight.status);
+		// 0 here, a missing sandbox prerequisite, or a system Codex is not offered on: never a crash.
+		expect([0, 21, 23, 24]).toContain(preflight.status);
 		expect(preflight.stdout).toBe("");
 		expect(preflight.stderr).toBe("");
 		expect(run("install.js").status).toBe(2);
