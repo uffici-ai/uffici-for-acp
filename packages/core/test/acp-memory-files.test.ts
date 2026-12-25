@@ -253,7 +253,6 @@ describe("files through a turn", () => {
 				client: {
 					questionHandler: questionHandlerFor({
 						mapQuestion: () => ({
-							id: "q",
 							prompt: "Which one?",
 							choices: ["A", "B"],
 							multiSelect: false,

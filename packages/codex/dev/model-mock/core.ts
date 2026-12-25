@@ -18,6 +18,7 @@ import { dirname } from "node:path";
 // The one copy of the identity lines in this child, read by its file: the core's
 // entry is not runnable by Node's type stripping, and the mock runs that way.
 import { AI_IDENTITY_LINES } from "../../../core/src/ai-identity.ts";
+import { ASK_TOOL, PLUGIN_TOOLS } from "../../../core/src/tools/plugin-tools.ts";
 
 // ---------------------------------------------------------------------------
 // The neutral form a dialect hands the core.
@@ -55,6 +56,8 @@ export interface NeutralRequest {
 	readonly imageBytes: readonly string[];
 	/** Assistant turns before the newest user turn. */
 	readonly priorAssistantTurns: number;
+	/** The tool calls before the newest user turn, each as its name and arguments in one text. */
+	readonly priorToolCalls: readonly string[];
 	readonly offered: readonly OfferedTool[];
 	/** The whole request, as text: where "any part of the request" is searched. */
 	readonly everything: string;
@@ -235,6 +238,7 @@ export interface MockConfig {
 		readonly remember: string;
 		readonly upload: string;
 		readonly attach: string;
+		readonly ask: string;
 	};
 }
 
@@ -347,6 +351,7 @@ export function configFromEnv(
 			remember: env.MODEL_MOCK_TOOL_REMEMBER || "uffici_remember",
 			upload: env.MODEL_MOCK_TOOL_UPLOAD || "uffici_upload",
 			attach: env.MODEL_MOCK_TOOL_ATTACH || "uffici_attach",
+			ask: env.MODEL_MOCK_TOOL_ASK || ASK_TOOL,
 		},
 	};
 }
@@ -544,9 +549,13 @@ function fillValue(
 function ufficiArgs(
 	parameters: unknown,
 	which: string,
+	suffix: string,
 	path: string | null,
 	config: MockConfig,
 ): Record<string, unknown> {
+	if (which === "ask") {
+		return { question: "Which board do you mean?", choices: ["Uffici task board", "Another app"] };
+	}
 	const args: Record<string, unknown> = {};
 	if (typeof parameters === "object" && parameters !== null) {
 		const schema = parameters as { required?: unknown; properties?: Record<string, unknown> };
@@ -556,9 +565,11 @@ function ufficiArgs(
 		}
 		return args;
 	}
-	// A tool offered only inside the program tool has no JSON schema here.
+	// A tool offered only inside the program tool has no JSON schema here: a plugin tool is
+	// called with the plugin's own declared schema (#3725), anything else with the path alone.
+	const declared = PLUGIN_TOOLS.find((tool) => tool.name === suffix);
+	if (declared !== undefined) return ufficiArgs(declared.inputSchema, which, suffix, path, config);
 	if (path !== null) args.path = path;
-	if (which === "remember") args.fact = fillValue("fact", undefined, which, null, config);
 	return args;
 }
 
@@ -689,7 +700,7 @@ function escalationCommand(
 function ufficiCall(
 	request: NeutralRequest,
 	config: MockConfig,
-	which: "use" | "remember" | "upload" | "attach",
+	which: "use" | "remember" | "upload" | "attach" | "ask",
 	path: string | null,
 ): Answer | null {
 	const suffix = config.tools[which];
@@ -701,7 +712,7 @@ function ufficiCall(
 			kind: "call",
 			namespace: direct.namespace,
 			name: direct.name,
-			args: ufficiArgs(direct.parameters, which, path, config),
+			args: ufficiArgs(direct.parameters, which, suffix, path, config),
 		};
 	}
 	const inner = innerToolFor(request, config.shapes, suffix);
@@ -710,7 +721,7 @@ function ufficiCall(
 		.split("<tool>")
 		.join(inner)
 		.split("<args>")
-		.join(JSON.stringify(ufficiArgs(undefined, which, path, config)));
+		.join(JSON.stringify(ufficiArgs(undefined, which, suffix, path, config)));
 	return programCall(config.shapes, source);
 }
 
@@ -741,6 +752,9 @@ function act(
 			return answer;
 		}
 		case "ask": {
+			// Uffici's own tool first (#3766); the program's only where that one is not offered.
+			const asked = ufficiCall(request, config, "ask", null);
+			if (asked !== null) return asked;
 			const tool = findOffered(request, shapes.question.namespace, shapes.question.name);
 			if (tool === undefined) return null;
 			return {
@@ -835,6 +849,8 @@ function logLine(
 		["instruction_canary", request.everything.includes(INSTRUCTION_CANARY)],
 		["slash_as_text", slashAsText],
 		["attach_call", facts.attachCall],
+		// The input holds an earlier turn's `uffici_ask`: the session that asked is this one (#3766).
+		["question_seen", request.priorToolCalls.some((call) => call.includes(config.tools.ask))],
 		[
 			"shell_offered",
 			programOffered(request, config.shapes) ||

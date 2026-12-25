@@ -73,6 +73,7 @@ function offeredFrom(tool: unknown, namespace: string | null): OfferedTool[] {
 }
 
 const TOOL_OUTPUT_TYPES = new Set(["function_call_output", "custom_tool_call_output"]);
+const TOOL_CALL_TYPES = new Set(["function_call", "custom_tool_call"]);
 const SYSTEM_ROLES = new Set(["system", "developer"]);
 
 /** Turns a request body into the core's neutral form. */
@@ -110,6 +111,7 @@ export function readRequest(body: string, authHeaderPresent: boolean): NeutralRe
 	});
 
 	let priorAssistant = 0;
+	const priorToolCalls: string[] = [];
 	let outputAfterNewest = false;
 	input.forEach((item, index) => {
 		const type = item.type ?? "message";
@@ -135,6 +137,10 @@ export function readRequest(body: string, authHeaderPresent: boolean): NeutralRe
 					}
 				}
 			}
+			return;
+		}
+		if (typeof type === "string" && TOOL_CALL_TYPES.has(type) && index < newestUser) {
+			priorToolCalls.push(`${item.name} ${item.arguments ?? item.input ?? ""}`);
 			return;
 		}
 		if (typeof type === "string" && TOOL_OUTPUT_TYPES.has(type)) {
@@ -172,6 +178,7 @@ export function readRequest(body: string, authHeaderPresent: boolean): NeutralRe
 		fileBytes,
 		imageBytes,
 		priorAssistantTurns: priorAssistant,
+		priorToolCalls,
 		offered,
 		everything: body,
 		inputKey: JSON.stringify(rawInput ?? null),

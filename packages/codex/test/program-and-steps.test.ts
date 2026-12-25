@@ -182,18 +182,31 @@ describe("the sandbox check", () => {
 	});
 });
 
+/** A supported Linux: Ubuntu 24.04 on amd64, not under WSL. */
+const UBUNTU = {
+	arch: "x64",
+	osReleaseText: 'ID=ubuntu\nVERSION_ID="24.04"\n',
+	kernelRelease: "6.8.0-45-generic",
+} as const;
+
 describe("the preflight step", () => {
 	it("on Linux, exits 21 with no bubblewrap on the search path or one that cannot start", async () => {
 		const made = await rig();
 		const bin = join(made.root, "bwrap-bin");
 		mkdirSync(bin);
-		expect(preflight({ system: "linux", env: { PATH: "" }, policyRoot: "/nonexistent" })).toBe(
-			PREFLIGHT_EXIT.sandbox,
-		);
+		expect(
+			preflight({
+				system: "linux",
+				systemFacts: UBUNTU,
+				env: { PATH: "" },
+				policyRoot: "/nonexistent",
+			}),
+		).toBe(PREFLIGHT_EXIT.sandbox);
 		const seen: string[][] = [];
 		const withBwrap = (status: number) =>
 			preflight({
 				system: "linux",
+				systemFacts: UBUNTU,
 				env: { PATH: `relative:${bin}:/bin` },
 				policyRoot: "/nonexistent",
 				runBwrap: (bwrap, args) => {
@@ -208,20 +221,36 @@ describe("the preflight step", () => {
 		expect(withBwrap(0)).toBe(0);
 		expect(seen[0]).toEqual([fakeBwrap, ...BWRAP_PROBE_ARGS]);
 		// Run for real: a stand-in that exits 0, then one that exits 1.
-		expect(preflight({ system: "linux", env: { PATH: bin }, policyRoot: "/nonexistent" })).toBe(0);
+		expect(
+			preflight({
+				system: "linux",
+				systemFacts: UBUNTU,
+				env: { PATH: bin },
+				policyRoot: "/nonexistent",
+			}),
+		).toBe(0);
 		writeFileSync(fakeBwrap, "#!/bin/sh\nexit 1\n");
-		expect(preflight({ system: "linux", env: { PATH: bin }, policyRoot: "/nonexistent" })).toBe(
-			PREFLIGHT_EXIT.sandbox,
-		);
+		expect(
+			preflight({
+				system: "linux",
+				systemFacts: UBUNTU,
+				env: { PATH: bin },
+				policyRoot: "/nonexistent",
+			}),
+		).toBe(PREFLIGHT_EXIT.sandbox);
 	});
 
 	it("exits 24 under machine policy, and 0 on a clean macOS", async () => {
 		const made = await rig();
 		const root = join(made.root, "policy");
-		expect(preflight({ system: "darwin", policyRoot: root })).toBe(0);
+		expect(preflight({ system: "darwin", systemFacts: { arch: "arm64" }, policyRoot: root })).toBe(
+			0,
+		);
 		mkdirSync(join(root, POLICY_DIR), { recursive: true });
 		writeFileSync(join(root, POLICY_DIR, "managed_config.toml"), "");
-		expect(preflight({ system: "darwin", policyRoot: root })).toBe(PREFLIGHT_EXIT.machinePolicy);
+		expect(preflight({ system: "darwin", systemFacts: { arch: "arm64" }, policyRoot: root })).toBe(
+			PREFLIGHT_EXIT.machinePolicy,
+		);
 	});
 
 	it("finds only an executable file on an absolute search path entry", async () => {

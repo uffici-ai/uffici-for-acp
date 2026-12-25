@@ -5,6 +5,7 @@
  */
 
 import type { Instance, SettingDeclaration } from "../harness-package.ts";
+import { readLocalPolicy } from "../local-policy.ts";
 import {
 	defaultSettings,
 	readKeptSettings,
@@ -22,7 +23,11 @@ export function harnessSettingsText(
 	dataDir: string,
 ): string {
 	const kept = readKeptSettings(dataDir);
-	const settings = validateSettings(declaration, kept?.settings ?? {}).settings;
+	const settings = validateSettings(
+		declaration,
+		kept?.settings ?? {},
+		readLocalPolicy(dataDir),
+	).settings;
 	const defaults = defaultSettings(declaration);
 	const loosened: string[] = [];
 	for (const entry of declaration) {

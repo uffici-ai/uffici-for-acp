@@ -74,6 +74,7 @@ function expectedLeaves(place: InstancePlace): string[] {
 		"default_permissions",
 		`${FS}.":minimal"`,
 		`${FS}."/tmp"`,
+		`${FS}."/var/tmp"`,
 		`${FS}."/etc/ssh"`,
 		...system,
 		`${FS}.":workspace_roots"."."`,
@@ -93,6 +94,7 @@ function expectedLeaves(place: InstancePlace): string[] {
 		"agents.enabled",
 		"features.plugins",
 		"features.goals",
+		"tools.experimental_request_user_input.enabled",
 		"skills.bundled.enabled",
 		"mcp_servers.uffici.url",
 		"mcp_servers.uffici.default_tools_approval_mode",
@@ -154,11 +156,14 @@ describe("the instance configuration", () => {
 		expect(config.approvals_reviewer).toBe("user");
 		expect(config.default_permissions).toBe("conversation");
 		expect(FIXED_MODE).toBe("permission-profile:conversation");
+		// An agent asks with `uffici_ask`, never with the program's own tools (#3766).
+		expect(config.tools).toEqual({ experimental_request_user_input: { enabled: false } });
 		const profile = (config.permissions as ConfigTable).conversation as ConfigTable;
 		expect(profile.network).toEqual({ enabled: false });
 		const fs = profile.filesystem as ConfigTable;
 		expect(fs[":minimal"]).toBe("read");
 		expect(fs["/tmp"]).toBe("deny");
+		expect(fs["/var/tmp"]).toBe("deny");
 		expect(fs[":workspace_roots"]).toEqual({ ".": "write" });
 		expect(config.mcp_servers).toEqual({
 			uffici: { url: "http://127.0.0.1:1", default_tools_approval_mode: "approve" },
@@ -174,7 +179,8 @@ describe("the instance configuration", () => {
 	it("names the profile's read roots and the denied temporary roots per system", () => {
 		expect(PROFILE_READ_ROOTS.linux).toEqual(["/etc", "/usr"]);
 		expect(PROFILE_READ_ROOTS.darwin).not.toContain("/");
-		expect(TMP_ROOTS.darwin).toEqual(["/tmp", "/private/tmp"]);
+		expect(TMP_ROOTS.darwin).toEqual(["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"]);
+		expect(TMP_ROOTS.linux).toEqual(["/tmp", "/var/tmp"]);
 	});
 });
 
@@ -264,6 +270,8 @@ describe("buildInstanceConfig", () => {
 		["/srv", "a folder holding the Uffici home"],
 		[`${LINUX.workspace}/c`, "a folder inside the workspace"],
 		["/tmp/x", "a temporary folder"],
+		["/var/tmp/x", "a folder in the other temporary folder"],
+		["/var", "a folder holding it"],
 		["/etc/ssh", "a folder the profile denies"],
 		["/etc/ssh/keys", "a folder inside a denied one"],
 		["/etc", "a folder holding a denied one"],
@@ -317,14 +325,14 @@ describe("buildInstanceConfig", () => {
 			buildInstanceConfig({ ...DEFAULT_SETTINGS, "sandbox.extraWriteFolders": ["/data"] }, apart),
 		).not.toThrow();
 	});
-	it("throws for /private/tmp on macOS", () => {
-		expect(() =>
-			buildInstanceConfig(
-				{ ...DEFAULT_SETTINGS, "sandbox.extraReadFolders": ["/private/tmp/a"] },
-				DARWIN,
-			),
-		).toThrow(RefusedExtraFolder);
-	});
+	it.each(["/private/tmp/a", "/private/var/tmp/a", "/private/var"])(
+		"throws for %s on macOS",
+		(entry) => {
+			expect(() =>
+				buildInstanceConfig({ ...DEFAULT_SETTINGS, "sandbox.extraReadFolders": [entry] }, DARWIN),
+			).toThrow(RefusedExtraFolder);
+		},
+	);
 
 	it("never writes a must-be-absent key under any combination of settings", () => {
 		const values = {

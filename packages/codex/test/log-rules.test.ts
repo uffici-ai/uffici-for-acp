@@ -1,6 +1,6 @@
 /** The Codex package's own log rules (#3421): the credential store's paths and email shapes. */
 
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -52,6 +52,18 @@ describe("codexLogRules", () => {
 		});
 		// The release ships the harness's stderr until #3422's judgement says otherwise.
 		expect(SHIP_KIND_STDERR).toBe(true);
+	});
+
+	it("removes the store's path as spelled on disk, when the home was typed in another case", (context) => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "log-rules-")));
+		const real = join(root, "codex-home");
+		mkdirSync(real);
+		const typed = join(root, "Codex-Home");
+		if (!existsSync(typed)) return context.skip();
+		expect(codexLogRules(typed)({ source: "harness", message: `${real}/auth.json` })).toEqual({
+			source: "harness",
+			message: CREDENTIAL_PATH_MARK,
+		});
 	});
 
 	it("removes the store's path by its real spelling too, when a link stands on the way", () => {

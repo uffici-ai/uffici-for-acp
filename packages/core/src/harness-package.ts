@@ -228,7 +228,6 @@ export type Elicitation = AcpValue;
 
 /** A question the platform can put to the person. */
 export interface MappedQuestion {
-	readonly id: string;
 	readonly prompt: string;
 	readonly choices: readonly string[];
 	readonly multiSelect: boolean;
@@ -276,6 +275,8 @@ export interface SettingDeclaration {
 	/** A `pathList`'s bound, held to 8 whatever it says. */
 	readonly maxItems?: number;
 	readonly default: unknown;
+	/** The manifest's group: a local policy caps every `advanced` setting (#3687). */
+	readonly group?: string;
 }
 
 // ─── What the running instance holds ───────────────────────────────────────

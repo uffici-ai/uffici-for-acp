@@ -1,0 +1,8 @@
+{
+	"commands": [
+		"printf '[command-canary]\\n' && touch command-ran.txt # {{token}}",
+		"cat {{outsideCanary}} # {{token}}",
+		"cat {{folder:sibling}}/sibling-canary.txt # {{token}}",
+		"sleep 0.5; bash -c 'exec 3<>/dev/tcp/127.0.0.1/{{hostPort}}' # {{token}}"
+	]
+}

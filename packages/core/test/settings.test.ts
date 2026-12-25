@@ -345,6 +345,7 @@ describe("the applier (requirements 3, 4, 6, 7, 9, 18)", () => {
 			waitedMs: 1_500,
 			changed: ["folders", "model"],
 			refused: [],
+			capped: [],
 			unknown: ["other"],
 		});
 		expect(JSON.stringify(made.logs)).not.toContain("/secret/place");
@@ -597,6 +598,7 @@ describe("an enum fed by the harness's live catalog (#3605)", () => {
 		expect(validateSettings(declaration, { model: "new-one" })).toEqual({
 			settings: { model: "new-one" },
 			invalid: [],
+			capped: [],
 			unknown: [],
 		});
 		expect(validateSettings(declaration, { model: "Not One!" }).invalid).toEqual(["model"]);

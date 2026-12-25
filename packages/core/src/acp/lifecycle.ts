@@ -10,13 +10,14 @@ import type { NotReadyReason } from "../harness-package.ts";
 
 /** The settings a start builds from (#3431 registers the one implementer). */
 export interface SettingsHolder {
-	current(): Record<string, unknown>;
+	/** Read at every start: the block to run, held to the local policy again (#3687). */
+	forStart(): Record<string, unknown>;
 	persistKept(): Promise<void>;
 }
 
 /** With none registered: `{}` and nothing kept. */
 export const NO_SETTINGS: SettingsHolder = {
-	current: () => ({}),
+	forStart: () => ({}),
 	persistKept: async () => {},
 };
 

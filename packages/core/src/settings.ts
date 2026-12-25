@@ -29,6 +29,7 @@ import type {
 	Settings,
 	SettingsInForce,
 } from "./harness-package.ts";
+import { type LocalPolicy, policyAllows, readLocalPolicy } from "./local-policy.ts";
 import type { LogShipper } from "./log/shipper.ts";
 import type { Clock } from "./wire/client.ts";
 
@@ -80,35 +81,45 @@ export interface ValidatedSettings {
 	readonly settings: Settings;
 	/** Declared keys the block named with a value the declaration refuses (`null` included). */
 	readonly invalid: readonly string[];
+	/** Declared keys whose valid value this machine's local policy refuses (#3687). */
+	readonly capped: readonly string[];
 	/** Keys of the block the declaration does not name. */
 	readonly unknown: readonly string[];
 }
 
-/** Requirement 2: a block against the package's own declaration, generically. */
+/**
+ * Requirement 2: a block against the package's own declaration, generically, and then
+ * against the machine's local policy (#3687): a value above it runs as the default.
+ */
 export function validateSettings(
 	declaration: readonly SettingDeclaration[],
 	block: Readonly<Record<string, unknown>>,
+	policy: LocalPolicy = { state: "none" },
 ): ValidatedSettings {
 	const settings: Record<string, unknown> = {};
 	const invalid: string[] = [];
+	const capped: string[] = [];
 	for (const entry of declaration) {
 		if (!Object.hasOwn(block, entry.key)) {
 			settings[entry.key] = entry.default;
 			continue;
 		}
 		const value = block[entry.key];
-		if (validValue(entry, value)) {
-			settings[entry.key] = value;
-		} else {
+		if (!validValue(entry, value)) {
 			settings[entry.key] = entry.default;
 			invalid.push(entry.key);
+		} else if (!policyAllows(policy, entry, value)) {
+			settings[entry.key] = entry.default;
+			capped.push(entry.key);
+		} else {
+			settings[entry.key] = value;
 		}
 	}
 	const declared = new Set(declaration.map((entry) => entry.key));
 	const unknown = Object.keys(block)
 		.filter((key) => !declared.has(key))
 		.sort();
-	return { settings, invalid: invalid.sort(), unknown };
+	return { settings, invalid: invalid.sort(), capped: capped.sort(), unknown };
 }
 
 /** The declaration's defaults: every key at its default. */
@@ -219,12 +230,12 @@ export type SettingsSource = "defaults" | "file" | "companion";
 interface Held {
 	readonly block: SettingsBlock | undefined;
 	readonly source: SettingsSource;
-	readonly validated: ValidatedSettings;
+	validated: ValidatedSettings;
 }
 
 /**
  * The settings the instance runs, and the block being applied. The ONE implementer of
- * the core's `SettingsHolder` (#3258 requirement 33): {@link current} is what every
+ * the core's `SettingsHolder` (#3258 requirement 33): {@link forStart} is what every
  * start builds from, {@link persistKept} the only writer of `settings.json`.
  */
 export class HarnessSettingsState {
@@ -246,12 +257,23 @@ export class HarnessSettingsState {
 	}
 
 	validate(settings: Readonly<Record<string, unknown>>): ValidatedSettings {
-		return validateSettings(this.declaration, settings);
+		return validateSettings(this.declaration, settings, readLocalPolicy(this.dataDir));
 	}
 
 	/** The block being applied during an apply, else the block in force (Y12). */
 	current(): Record<string, unknown> {
 		return { ...(this.applying ?? this.inForce).validated.settings };
+	}
+
+	/**
+	 * What a start builds from: {@link current}, checked against the local policy AGAIN
+	 * (#3687) — since the block arrived, the owner may have changed the file, and a folder
+	 * may now be a link to somewhere the policy does not allow.
+	 */
+	forStart(): Record<string, unknown> {
+		const held = this.applying ?? this.inForce;
+		held.validated = this.validate(held.block?.settings ?? {});
+		return this.current();
 	}
 
 	/** The settings in force: never the block being applied. */
@@ -370,6 +392,7 @@ export class HarnessSettingsState {
 	compose(pkgAnswer: SettingsInForce | undefined, openAnswers: number): SettingsInForce {
 		const waiting = new Set(this.waitingKeys());
 		const invalid = new Set(this.inForce.validated.invalid);
+		const capped = new Set(this.inForce.validated.capped);
 		const failedKeys = new Set(this.failed?.keys ?? []);
 		const keys: Record<string, SettingInForce> = {};
 		for (const entry of this.declaration) {
@@ -384,7 +407,9 @@ export class HarnessSettingsState {
 					? "no_effect"
 					: invalid.has(entry.key)
 						? "invalid"
-						: undefined;
+						: capped.has(entry.key)
+							? LOCAL_POLICY_REASON
+							: undefined;
 			keys[entry.key] = refusal === undefined ? own : refusedAs(own, refusal);
 		}
 		for (const key of this.inForce.validated.unknown) {
@@ -412,6 +437,14 @@ export class HarnessSettingsState {
 		return typeof value === "string" ? { state: "in_force", value } : { state: "in_force" };
 	}
 }
+
+/**
+ * How a key the local policy refused is reported (#3687): this machine does not offer the
+ * value. Not a reason of its own: a companion refuses a whole report holding a reason it
+ * does not know, and its hello has no room to announce another feature. `uffici doctor`
+ * names the policy.
+ */
+const LOCAL_POLICY_REASON: SettingReason = "not_offered";
 
 /** A key refused for `reason`, keeping the concrete value (or the entries) running. */
 function refusedAs(own: SettingInForce, reason: SettingReason): SettingInForce {
@@ -557,6 +590,7 @@ export class SettingsApplier {
 			waitedMs,
 			changed: [...changed],
 			refused: [...validated.invalid],
+			capped: [...validated.capped],
 			unknown: [...validated.unknown],
 		});
 	}

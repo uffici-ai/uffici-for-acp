@@ -66,13 +66,12 @@ describe("mapQuestion", () => {
 				office: property("Which office?", ["Lisbon", "Porto"], { isOther: true }),
 				office_note: NOTE,
 			}),
-			{ id: "office", prompt: "Which office?", choices: ["Lisbon", "Porto"], multiSelect: false },
+			{ prompt: "Which office?", choices: ["Lisbon", "Porto"], multiSelect: false },
 		],
 		[
 			"a model's own option of the adapter's words, on a question without the marker: kept",
 			form({ office: property("Which office?", ["Lisbon", OTHER_OPTION]) }),
 			{
-				id: "office",
 				prompt: "Which office?",
 				choices: ["Lisbon", OTHER_OPTION],
 				multiSelect: false,
@@ -81,7 +80,7 @@ describe("mapQuestion", () => {
 		[
 			"a free-text question: no choices",
 			form({ reason: property("Why the delay?") }),
-			{ id: "reason", prompt: "Why the delay?", choices: [], multiSelect: false },
+			{ prompt: "Why the delay?", choices: [], multiSelect: false },
 		],
 		[
 			"a form of several questions: the first is the card, the others its lines",
@@ -91,11 +90,34 @@ describe("mapQuestion", () => {
 				third: property(""),
 			}),
 			{
-				id: "office",
 				prompt: "Which office?",
 				choices: ["Lisbon"],
 				multiSelect: false,
 				otherPrompts: ["By when?", "third"],
+			},
+		],
+		[
+			// Recorded from the pinned pair, its tool that does not wait (#3766).
+			"the form of the tool that keeps working: the ids are positions, never used",
+			{
+				sessionId: "s",
+				mode: "form",
+				message: "Codex keeps working while you answer. Your answer continues the conversation.",
+				requestedSchema: {
+					type: "object",
+					properties: {
+						question_0: property("Which board do you mean?", ["Uffici task board", "Another app"], {
+							isOther: true,
+						}),
+						question_0_note: NOTE,
+					},
+				},
+				_meta: { codex: { delivery: "async" } },
+			},
+			{
+				prompt: "Which board do you mean?",
+				choices: ["Uffici task board", "Another app"],
+				multiSelect: false,
 			},
 		],
 	])("maps %s", (_name, elicitation, expected) => {

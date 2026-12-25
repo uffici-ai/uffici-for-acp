@@ -1,5 +1,7 @@
 /**
- * A harness's question becomes the person's question card (#3262 requirements 10 to 16).
+ * A harness's question becomes the person's question card (#3262 requirements 10 to 16). An
+ * agent asks through `uffici_ask` first (`question-tool.ts`, #3766); this is also the way for a
+ * harness that asks through a form of its own.
  *
  * The adapter asks through an ACP form elicitation, which the core can receive only
  * because it registers a handler (the client then advertises `elicitation.form`, never
@@ -19,8 +21,8 @@ export const QUESTION_FEATURE = "question";
 /** The wire's bounds on a card. */
 export const MAX_CHOICES = 10;
 export const MAX_CHOICE_CHARS = 200;
-/** The wire's pattern for a question's id. */
-const ID_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
+/** The wire's bound on a question's id. */
+const MAX_ID_CHARS = 200;
 
 /** Said under a card that could not carry every choice whole. */
 export const CHOICES_LEFT_OUT_LINE =
@@ -44,9 +46,13 @@ export function questionHandlerFor(
 	};
 }
 
-function idOf(id: string): string {
-	const cleaned = id.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 200);
-	return ID_PATTERN.test(cleaned) ? cleaned : "question";
+/**
+ * A question's id: the request's, which ends with it, so no two questions of a conversation
+ * share one. Never the harness's word (#3781): one may name a form's questions by position, and
+ * the platform keeps one pending question per id and conversation.
+ */
+function idFor(requestId: string): string {
+	return `ask_${requestId.replace(/[^A-Za-z0-9_-]/g, "_")}`.slice(0, MAX_ID_CHARS);
 }
 
 function joined(...parts: readonly string[]): string {
@@ -84,6 +90,7 @@ export function questionPost(
 	question: MappedQuestion,
 	written: string,
 	withCard: boolean,
+	requestId: string,
 ): { answer?: string; post: PostInput } {
 	const all = question.choices.filter((choice) => choice.trim() !== "");
 	const choices = all
@@ -105,7 +112,7 @@ export function questionPost(
 		...(before.trim() === "" ? {} : { answer: before }),
 		post: {
 			text: joined(question.prompt, others, leftOut ? CHOICES_LEFT_OUT_LINE : ""),
-			question: { id: idOf(question.id), choices, multiSelect: question.multiSelect === true },
+			question: { id: idFor(requestId), choices, multiSelect: question.multiSelect === true },
 		},
 	};
 }

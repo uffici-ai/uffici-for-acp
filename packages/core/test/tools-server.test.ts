@@ -92,7 +92,7 @@ afterEach(() => {
 });
 
 describe("PLUGIN_TOOLS", () => {
-	it("is exactly the eight fixed tools, in order — a ninth is a deliberate edit", () => {
+	it("is exactly the nine fixed tools, in order — a tenth is a deliberate edit", () => {
 		expect(PLUGIN_TOOLS.map((t) => t.name)).toEqual([
 			"uffici_rerun",
 			"uffici_recall",
@@ -102,6 +102,7 @@ describe("PLUGIN_TOOLS", () => {
 			"uffici_download",
 			"uffici_upload",
 			"uffici_attach",
+			"uffici_ask",
 		]);
 		expect(Object.isFrozen(PLUGIN_TOOLS)).toBe(true);
 	});
@@ -355,7 +356,7 @@ describe("ToolServer", () => {
 		expect(wire.ops("tools.rerun")).toEqual([]);
 	});
 
-	it("answers the seven unimplemented fixed tools not-available until a handler replaces theirs", async () => {
+	it("answers the eight unimplemented fixed tools not-available until a handler replaces theirs", async () => {
 		const wire = new FakeWire();
 		const { held, open } = ledger();
 		open("r-1", "c-1");

@@ -21,7 +21,7 @@ import {
 	STATUS_PAGE,
 	UNKNOWN_REPORT_MS,
 } from "../src/sessions/reconcile.ts";
-import { AcpRig, type AcpRigOptions } from "./support/acp-rig.ts";
+import { AcpRig, type AcpRigOptions, until } from "./support/acp-rig.ts";
 import { ALL_FEATURES } from "./support/client-rig.ts";
 
 const A = "0b6c2f4e-8a1d-4c3b-9e7f-2a5d6c8e1f30";
@@ -244,6 +244,29 @@ describe("the reconcile pass", () => {
 		expect(companion.removed).toEqual([]);
 		expect(current.agent.calls("session/delete")).toHaveLength(0);
 	});
+
+	it.each(["purged", "left", "trashed"])(
+		"%s: closes an open session nobody prompted, which has no entry",
+		async (status) => {
+			const alignSession = vi.fn(async () => undefined);
+			const { rig: current, companion, reconciler } = await start({ pkg: { alignSession } });
+			folder(companion, A);
+			// r1 waits for its opener, and is stopped there.
+			current.openers.set("r1", undefined);
+			await current.brief("r1", { conversationId: A });
+			await until(() => current.ack("r1").length === 1);
+			// The ack comes before the session opens.
+			await until(() => alignSession.mock.calls.length === 1);
+			current.wire.standIn.send({ v: 1, type: "cancel", requestId: "r1", reason: "stopped" });
+			await until(() => current.closedLine("r1") !== undefined);
+			expect(current.store.all()).toEqual([]);
+			expect(current.agent.calls("session/close")).toHaveLength(0);
+			companion.statuses[A] = status;
+			await reconciler.pass();
+			expect(current.agent.calls("session/close")).toHaveLength(1);
+			expect(companion.removed).toEqual(status === "trashed" ? [] : [A]);
+		},
+	);
 
 	it("unknown, or no answer: removes nothing and remembers when it was first unknown", async () => {
 		const { rig: current, companion, reconciler, dataDir } = await start();

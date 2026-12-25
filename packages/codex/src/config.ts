@@ -50,10 +50,10 @@ export const PROFILE_READ_ROOTS: Readonly<Record<InstanceSystem, readonly string
 	linux: ["/etc", "/usr"],
 };
 
-/** The temporary roots a command is denied (a-M2, a-L4): a folder there is unreachable. */
+/** The temporary roots a command is denied (a-M2, a-L4, #3419): a folder there is unreachable. */
 export const TMP_ROOTS: Readonly<Record<InstanceSystem, readonly string[]>> = {
-	darwin: ["/tmp", "/private/tmp"],
-	linux: ["/tmp"],
+	darwin: ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"],
+	linux: ["/tmp", "/var/tmp"],
 };
 
 /**
@@ -63,14 +63,7 @@ export const TMP_ROOTS: Readonly<Record<InstanceSystem, readonly string[]>> = {
  * switch with an effect, so nothing is written for them and this is what is offered.
  */
 export const EXPECTED_TOOLS = {
-	top: [
-		"clock.sleep",
-		"functions.exec",
-		"functions.request_user_input",
-		"functions.request_user_input_async",
-		"functions.send_message_to_user_async",
-		"functions.wait",
-	],
+	top: ["clock.sleep", "functions.exec", "functions.send_message_to_user_async", "functions.wait"],
 	inner: [
 		"apply_patch",
 		"clock__curr_time",
@@ -200,9 +193,9 @@ export type ConfigValue = string | number | boolean | readonly string[] | Config
  * found held by nothing (`allow_login_shell`, `features.multi_agent`,
  * `history.persistence`, `memories.*`, `shell_environment_policy.ignore_default_excludes`,
  * `features.{apps,tool_suggest,image_generation,browser_use,computer_use,skill_search,hooks}`)
- * are not written; `features.remote_plugin` and `request_user_input` had no row with an
- * effect and are not written either (#3424 states the limits). The per-system read
- * entries are {@link systemFilesystem}'s.
+ * are not written; `features.remote_plugin` had no row with an effect and is not written
+ * either (#3424 states the limits). The per-system read entries are
+ * {@link systemFilesystem}'s.
  */
 export const INSTANCE_CONFIG: ConfigTable = {
 	// 🔴 never: an escalation raises no request and does not run (a-M8, a-L8; #3290
@@ -219,6 +212,9 @@ export const INSTANCE_CONFIG: ConfigTable = {
 	// The setting's one mechanism. Its effect needs Codex's own provider and a sign-in:
 	// under the mock no mode offers a web tool (#3290 `webSearchModes`); #3425 runs it.
 	web_search: "disabled",
+	// Codex's own question tools, both of them: left out, they are offered, and which one
+	// reaches the person depends on the model. An agent asks with `uffici_ask` (#3766).
+	tools: { experimental_request_user_input: { enabled: false } },
 	// Left out, a planted login profile runs (#3290 `key-effects`, `no-login-shell`).
 	features: {
 		shell_snapshot: false,
@@ -265,6 +261,9 @@ export const INSTANCE_CONFIG: ConfigTable = {
 				":minimal": "read",
 				// 🔴 Without it /tmp and /private/tmp are readable and writable (a-M2, a-L4).
 				"/tmp": "deny",
+				// 🔴 `:minimal` opens /var/tmp on macOS: without it every agent and every person on
+				// the machine shares a folder a command lists, reads and writes (#3419).
+				"/var/tmp": "deny",
 				// A read under /etc/ssh fails although /etc is readable (#3290).
 				"/etc/ssh": "deny",
 				// 🔴 A write in the folder succeeds; beside it, fails (a-M1, a-L3).
@@ -301,7 +300,8 @@ export class RefusedExtraFolder extends Error {
 	}
 }
 
-function within(child: string, parent: string): boolean {
+/** Whether `child` is `parent` or lies inside it. */
+export function within(child: string, parent: string): boolean {
 	const rel = relative(parent, child);
 	return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }

@@ -36,6 +36,7 @@ import type {
 } from "./harness-package.ts";
 import { openLocalLog } from "./log/local-file.ts";
 import { registerMemoryTools } from "./memory/tools.ts";
+import { registerQuestionTool } from "./question-tool.ts";
 import { questionHandlerFor } from "./questions.ts";
 import { organizationChange, writeInstanceOrganization } from "./sessions/organization.ts";
 import { RECONCILE_INTERVAL_MS, Reconciler } from "./sessions/reconcile.ts";
@@ -279,9 +280,10 @@ export function createPlugin(pkg: HarnessPackage, options: PluginOptions = {}): 
 		applier.receive(value);
 	};
 	wire.onSettings((frame) => receiveBlock(frame));
-	// The memory and file tools' handlers replace the "not available" ones (#3262).
+	// The memory, file and question tools' handlers replace the "not available" ones (#3262, #3766).
 	registerMemoryTools();
 	registerFileTools(pkg);
+	registerQuestionTool(client);
 	// #3427: a purged or left conversation leaves no session or folder on the machine.
 	let runnerRef: TurnRunner | undefined;
 	const reconciler = new Reconciler({

@@ -18,6 +18,7 @@ import { SIGN_IN_EXIT, SIGN_IN_WAYS } from "../src/sign-in.ts";
 import { INSTALL_EXIT } from "../src/steps/install.ts";
 import { PREFLIGHT_EXIT } from "../src/steps/preflight.ts";
 import { SANDBOX_CHECK_EXIT } from "../src/steps/sandbox-check.ts";
+import { UNSUPPORTED_SYSTEM_SENTENCE } from "../src/systems.ts";
 
 const MANIFEST_PATH = new URL("../uffici-plugin.json", import.meta.url);
 const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8")) as Record<string, unknown>;
@@ -140,6 +141,7 @@ describe("uffici-plugin.json", () => {
 				command: ["node", "${pluginDir}/preflight.js"],
 				failures: {
 					"21": SANDBOX_SENTENCES.cannot_start,
+					"23": UNSUPPORTED_SYSTEM_SENTENCE,
 					"24": MACHINE_POLICY_SENTENCE,
 				},
 			},

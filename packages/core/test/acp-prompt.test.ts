@@ -186,7 +186,101 @@ describe("what reaches systemPrompt", () => {
 		expect((resumed[0]?.params as { sessionId?: string } | undefined)?.sessionId).toBe(sessionId);
 		expect(systemPrompt(resumed[0])).toContain("Acme moved to the Porto office.");
 		expect(systemPrompt(resumed[0])).not.toContain("printers");
-		expect(labels(second, 0)).not.toContain("context_change");
+		// #3765: a harness may keep the instructions the session was created with, so the turn says them once.
+		expect(bodiesOf(second, 0, "context_change")[0]).toContain("Acme moved to the Porto office.");
+		await second.brief("r3", { conversationId: "c1", extra: { context: edited } });
+		await second.closed("r3");
+		expect(labels(second, 1)).not.toContain("context_change");
+	});
+
+	for (const how of [
+		"an error",
+		"a refusal",
+		"a cancelled stop",
+		"a normal end the package reads as a failure",
+	] as const) {
+		it(`says it again when the turn that carried it failed with ${how}`, async () => {
+			let failing = false;
+			const current = await start({
+				pkg: {
+					limitsHint: "OLD-MARKER",
+					classifyFailure: (turn) => ("error" in turn || failing ? "model_error" : null),
+				},
+			});
+			await current.brief("r1", { conversationId: "c1" });
+			await current.closed("r1");
+			(current.pkg as { limitsHint: string }).limitsHint = "NEW-MARKER";
+			await current.client.restartAdapter({ boundMs: 300_000 });
+			const action = {
+				"an error": { error: { code: -32603, message: "x" } },
+				"a refusal": { steps: [], stop: "refusal" },
+				"a cancelled stop": { steps: [], stop: "cancelled" },
+				"a normal end the package reads as a failure": undefined,
+			}[how];
+			if (action === undefined) failing = true;
+			else await current.agent.behave("session/prompt", action, true);
+			for (const id of ["r2", "r3", "r4"]) {
+				await current.brief(id, { conversationId: "c1" });
+				await current.closed(id);
+				failing = false;
+			}
+			expect([1, 2, 3].map((index) => labels(current, index).includes("context_change"))).toEqual([
+				true,
+				true,
+				false,
+			]);
+		});
+	}
+
+	for (const stop of ["max_tokens", "max_turn_requests"]) {
+		it(`says it once when the turn that carried it stopped at ${stop}`, async () => {
+			const current = await start({ pkg: { limitsHint: "OLD-MARKER" } });
+			await current.brief("r1", { conversationId: "c1" });
+			await current.closed("r1");
+			(current.pkg as { limitsHint: string }).limitsHint = "NEW-MARKER";
+			await current.client.restartAdapter({ boundMs: 300_000 });
+			await current.agent.behave("session/prompt", { steps: [], stop }, true);
+			for (const id of ["r2", "r3"]) {
+				await current.brief(id, { conversationId: "c1" });
+				await current.closed(id);
+			}
+			expect(labels(current, 1)).toContain("context_change");
+			expect(labels(current, 2)).not.toContain("context_change");
+		});
+	}
+
+	it("says a changed limits hint once after an adapter restart", async () => {
+		const current = await start({ pkg: { limitsHint: "OLD-MARKER" } });
+		await current.brief("r1", { conversationId: "c1" });
+		await current.closed("r1");
+		(current.pkg as { limitsHint: string }).limitsHint = "NEW-MARKER";
+		await current.client.restartAdapter({ boundMs: 300_000 });
+		for (const id of ["r2", "r3"]) {
+			await current.brief(id, { conversationId: "c1" });
+			await current.closed(id);
+		}
+		expect(bodiesOf(current, 1, "context_change")[0]).toContain("NEW-MARKER");
+		expect(labels(current, 2)).not.toContain("context_change");
+	});
+
+	it("says a block put back under an open session, whose history holds the edited one", async () => {
+		const current = await start();
+		const edited = structuredClone(CONTEXT) as { blocks: { text: string }[] };
+		(edited.blocks[1] as { text: string }).text = "- Always quote prices.";
+		for (const [id, context] of [
+			["r1", CONTEXT],
+			["r2", edited],
+			["r3", CONTEXT],
+			["r4", CONTEXT],
+		] as const) {
+			await current.brief(id, { conversationId: "c1", extra: { context } });
+			await current.closed(id);
+		}
+		expect([1, 2, 3].map((index) => labels(current, index).includes("context_change"))).toEqual([
+			true,
+			true,
+			false,
+		]);
 	});
 });
 

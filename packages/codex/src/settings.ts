@@ -9,7 +9,7 @@
 
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 
 import type {
 	ChangedEntry,
@@ -31,6 +31,7 @@ import {
 	PROFILE_NAME,
 	systemFilesystem,
 	TMP_ROOTS,
+	within,
 } from "./config.ts";
 import { type CatalogModel, modelEfforts, modelKnown } from "./model.ts";
 
@@ -38,8 +39,26 @@ import { type CatalogModel, modelEfforts, modelKnown } from "./model.ts";
 export const MANIFEST_DENY_ROOTS: readonly string[] =
 	(manifest as { denyRoots?: string[] }).denyRoots ?? [];
 
-/** The fixed roots under the person's home every instance denies (Y21). */
-export const FIXED_HOME_DENY_ROOTS: readonly string[] = ["~/.ssh"];
+/**
+ * The fixed roots under the person's home every instance denies, for reading and writing
+ * (Y21, #3673): the keys (`~/.ssh`, `~/.gnupg`), the cloud and cluster credentials
+ * (`~/.aws`, `~/.kube`, `~/.docker`, `~/.config` with gcloud's), and every folder a program
+ * that runs as the person outside the sandbox is read from — the companion's default install
+ * (`~/.local/bin`), the user service units (`~/.config/systemd`, `~/.local/share/systemd`),
+ * desktop autostart (`~/.config/autostart`) and macOS LaunchAgents. A folder holding one
+ * (`~/.local`, `~/Library`) is refused too: the overlap check runs both ways.
+ */
+export const FIXED_HOME_DENY_ROOTS: readonly string[] = [
+	"~/.ssh",
+	"~/.gnupg",
+	"~/.aws",
+	"~/.kube",
+	"~/.docker",
+	"~/.config",
+	"~/.local/bin",
+	"~/.local/share/systemd",
+	"~/Library/LaunchAgents",
+];
 
 /** The two path-list keys, and the access each gives. */
 export const FOLDER_KEYS = {
@@ -47,11 +66,6 @@ export const FOLDER_KEYS = {
 	write: "sandbox.extraWriteFolders",
 } as const;
 export type FolderList = keyof typeof FOLDER_KEYS;
-
-function within(child: string, parent: string): boolean {
-	const rel = relative(parent, child);
-	return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
-}
 
 /** Requirement 19: whether `path` is, contains or lies inside one of `roots`. */
 export function overlapsDenyRoot(path: string, roots: readonly string[]): boolean {
@@ -69,9 +83,14 @@ export function expandHome(entry: string, userHome: string): string | undefined 
 	return isAbsolute(entry) ? resolve(entry) : undefined;
 }
 
+/**
+ * Where a path really is, spelled as it is on disk. 🔴 Always `realpathSync.native`: the plain
+ * form keeps the letter case as typed, and macOS ignores case, so `~/.SSH` would pass every
+ * comparison with `~/.ssh` and still open it.
+ */
 function realOrSame(path: string): string {
 	try {
-		return realpathSync(path);
+		return realpathSync.native(path);
 	} catch {
 		return path;
 	}
@@ -153,7 +172,7 @@ function verdictFor(
 	if (!isAbsolute(entry)) return refused("denied_root");
 	let resolved: string;
 	try {
-		resolved = realpathSync(entry);
+		resolved = realpathSync.native(entry);
 	} catch {
 		return refused("missing");
 	}
@@ -250,7 +269,7 @@ export function recheckFolders(verdicts: FolderVerdicts): {
 			if (verdict.state !== "in_force") continue;
 			let now: string;
 			try {
-				now = realpathSync(verdict.resolved);
+				now = realpathSync.native(verdict.resolved);
 			} catch {
 				changed.push({ list, index: verdict.index, reason: "missing" });
 				continue;

@@ -141,6 +141,8 @@ export const MESSAGE_BREAK = "\n\n";
 
 /** What one prompt was doing when it returned. */
 export interface TurnCapture {
+	/** The prompt surely stays in the session: a stop that keeps the turn, and no failure in it. */
+	delivered?: boolean;
 	readonly chunks: string[];
 	/** The `messageId` the last text chunk carried, when the harness names messages. */
 	messageId?: string;
@@ -181,10 +183,46 @@ type Pending =
 	  }
 	| { readonly type: "elicitation"; readonly resolve: (value: unknown) => void };
 
+type Opened = { session: AcpSession; state: "fresh" | "resumed" };
+
+/**
+ * A new session nobody prompted holds nothing: a request stopped before its prompt leaves
+ * one, and the next brief must still ask for the conversation's history.
+ */
+function stateOf(session: AcpSession): "fresh" | "resumed" {
+	return session.isNew && !session.prompted ? "fresh" : "resumed";
+}
+
+/** Whether the core can still act on a turn: it runs, and nothing has ended it. */
+function stillRunning(capture: TurnCapture | undefined): capture is TurnCapture {
+	return (
+		capture?.inPrompt === true &&
+		capture.ended === undefined &&
+		capture.relay === undefined &&
+		!capture.cancelledByWire
+	);
+}
+
+interface OpenOptions {
+	readonly reset: boolean;
+	readonly stats: TurnStats;
+	readonly abandoned?: Promise<void>;
+}
+
+/** One open in flight. Once dropped, its late answer takes no place in either map. */
+interface Opening {
+	readonly result: Promise<Opened>;
+	readonly ticket: { dropped: boolean };
+	/** The open it waits for. */
+	readonly earlier: Opening | undefined;
+}
+
 export class AcpSession implements HarnessSession {
 	modeState: SessionModeState;
 	isOpen = true;
 	firstPromptDone = false;
+	/** A `session/prompt` was sent on this new session: only then does it hold any history (#3767). */
+	prompted = false;
 	lastUsed: number;
 	/** A turn holds it: it is never closed for idleness or for capacity. */
 	busy = false;
@@ -204,8 +242,10 @@ export class AcpSession implements HarnessSession {
 		modeState: SessionModeState,
 		readonly isNew: boolean,
 		now: number,
-		/** The digest of the system-side block this session was opened with (#3259). */
-		readonly blockHash: string,
+		/** The digest of the changeable instructions this open passed (#3259). */
+		readonly openedHash: string,
+		/** The digest its history was last told; `undefined` when unknown. */
+		public toldHash: string | undefined,
 	) {
 		this.modeState = modeState;
 		this.lastUsed = now;
@@ -277,6 +317,8 @@ export class AcpClient {
 	private agentCapabilities: Record<string, unknown> = {};
 	private lifecycle: Promise<unknown> = Promise.resolve();
 	private readonly open = new Map<string, AcpSession>();
+	/** The open in flight per conversation, a cancelled request's included (#3767). */
+	private readonly openings = new Map<string, Opening>();
 	private inFlight = 0;
 	private idleWaiters: (() => void)[] = [];
 	private openHold: { reason: "settings" | undefined; released: Promise<void> } | undefined;
@@ -488,7 +530,7 @@ export class AcpClient {
 		if (signIn.value === "not_signed_in") return { ok: false, reason: "sign_in_required" };
 		let command: Awaited<ReturnType<HarnessPackage["start"]>>;
 		try {
-			command = await this.pkg.start(instance, this.options.env, this.settings.current());
+			command = await this.pkg.start(instance, this.options.env, this.settings.forStart());
 		} catch (thrown) {
 			if (thrown instanceof InstanceNotReady) {
 				return {
@@ -939,7 +981,8 @@ export class AcpClient {
 	/** What the ack can say before anything is opened, if it is known. */
 	knownState(conversationId: string, reset: boolean): "fresh" | "resumed" | undefined {
 		if (reset) return "fresh";
-		if (this.open.get(conversationId)?.isOpen === true) return "resumed";
+		const current = this.open.get(conversationId);
+		if (current?.isOpen === true) return stateOf(current);
 		return this.store.get(conversationId) === undefined ? "fresh" : undefined;
 	}
 
@@ -947,31 +990,85 @@ export class AcpClient {
 	 * The one function that opens a session for a conversation (requirement 4). The
 	 * system instructions are required and passed on every open (requirement 6).
 	 */
-	async openSession(
+	openSession(
 		conversation: ConversationRef,
 		systemInstructions: SystemInstructions,
-		options: {
-			readonly reset: boolean;
-			readonly stats: TurnStats;
-			readonly abandoned?: Promise<void>;
-		},
-	): Promise<{ session: AcpSession; state: "fresh" | "resumed" }> {
+		options: OpenOptions,
+	): Promise<Opened> {
+		const id = conversation.conversationId;
+		const earlier = this.openings.get(id);
+		const ticket = { dropped: false };
+		const result = this.openInTurn(conversation, systemInstructions, options, ticket, earlier);
+		const opening: Opening = { result, ticket, earlier };
+		this.openings.set(id, opening);
+		const settled = () => {
+			if (this.openings.get(id) === opening) this.openings.delete(id);
+		};
+		void result.then(settled, settled);
+		return result;
+	}
+
+	/**
+	 * One open at a time per conversation: a cancelled request's open keeps running, so the
+	 * next one waits for its session rather than resume it twice — or, abandoned, drops it.
+	 */
+	private async openInTurn(
+		conversation: ConversationRef,
+		systemInstructions: SystemInstructions,
+		options: OpenOptions,
+		ticket: { readonly dropped: boolean },
+		earlier: Opening | undefined,
+	): Promise<Opened> {
 		// #3259: only `systemInstructions` makes the value, and it always carries the identity lines.
 		if (!isSystemInstructions(systemInstructions)) {
 			throw new TypeError("a session opens only with its system instructions");
 		}
-		await this.ensureAdapter();
 		const conversationId = conversation.conversationId;
+		if (earlier !== undefined) {
+			const settled = earlier.result.then(
+				() => false,
+				() => false,
+			);
+			// With no history to keep it waits for nothing: such a brief is acked at once, so
+			// its `abandoned` would never come.
+			const gaveUp =
+				options.reset ||
+				this.store.get(conversationId) === undefined ||
+				(await Promise.race([
+					settled,
+					...(options.abandoned === undefined ? [] : [options.abandoned.then(() => true)]),
+				]));
+			if (ticket.dropped) throw new TurnEnd("agent_exited");
+			if (gaveUp) {
+				for (let one: Opening | undefined = earlier; one !== undefined; one = one.earlier) {
+					one.ticket.dropped = true;
+					this.discard(
+						one.result.then((opened) => opened.session),
+						conversationId,
+					);
+				}
+				await this.ensureAdapter();
+				const current = this.open.get(conversationId);
+				if (current !== undefined) await this.closeSession(current);
+				if (ticket.dropped) throw new TurnEnd("agent_exited");
+				const entry = this.store.get(conversationId);
+				if (entry !== undefined) this.owe(entry.sessionId, conversationId);
+				return this.createNew(conversation, systemInstructions, options.stats, ticket);
+			}
+		}
+		await this.ensureAdapter();
 		const current = this.open.get(conversationId);
 		if (options.reset) {
 			if (current !== undefined) await this.closeSession(current);
+			if (ticket.dropped) throw new TurnEnd("agent_exited");
 			const entry = this.store.get(conversationId);
 			if (entry !== undefined) this.owe(entry.sessionId, conversationId);
-			return this.createNew(conversation, systemInstructions, options.stats);
+			return this.createNew(conversation, systemInstructions, options.stats, ticket);
 		}
-		if (current?.isOpen === true) return { session: current, state: "resumed" };
+		if (current?.isOpen === true) return { session: current, state: stateOf(current) };
 		const entry = this.store.get(conversationId);
-		if (entry === undefined) return this.createNew(conversation, systemInstructions, options.stats);
+		if (entry === undefined)
+			return this.createNew(conversation, systemInstructions, options.stats, ticket);
 		const capabilities = this.sessionCapabilities();
 		const how = isObject(capabilities.resume)
 			? "resume"
@@ -980,15 +1077,17 @@ export class AcpClient {
 				: undefined;
 		if (how === undefined) {
 			this.owe(entry.sessionId, conversationId);
-			return this.createNew(conversation, systemInstructions, options.stats);
+			return this.createNew(conversation, systemInstructions, options.stats, ticket);
 		}
 		await this.ensureCapacity();
+		let abandoned = false;
 		const opening = this.openGuarded(
 			how,
 			conversation,
 			systemInstructions,
 			options.stats,
 			entry.sessionId,
+			() => !abandoned && !ticket.dropped,
 		);
 		const outcome = await Promise.race([
 			opening.then(
@@ -1000,22 +1099,16 @@ export class AcpClient {
 				: [options.abandoned.then(() => ({ abandoned: true as const }))]),
 		]);
 		if ("abandoned" in outcome) {
-			// The open's late answer is discarded: the session it named is closed and removed.
-			void opening.then(
-				(session) => {
-					void this.closeSession(session);
-					this.owe(session.sessionId, conversationId);
-				},
-				() => undefined,
-			);
+			abandoned = true;
+			this.discard(opening, conversationId);
 			this.owe(entry.sessionId, conversationId);
-			return this.createNew(conversation, systemInstructions, options.stats);
+			return this.createNew(conversation, systemInstructions, options.stats, ticket);
 		}
 		if ("session" in outcome) {
-			this.keepBlockHash(conversationId, outcome.session.blockHash);
 			return { session: outcome.session, state: "resumed" };
 		}
 		const error = outcome.error;
+		if (ticket.dropped) throw new TurnEnd("agent_exited");
 		if (error instanceof TurnEnd) throw error;
 		if (error instanceof ConnectionClosed) throw new TurnEnd("agent_exited");
 		const kind = this.classify({ error: error instanceof RpcError ? error.payload : undefined });
@@ -1024,15 +1117,46 @@ export class AcpClient {
 			throw new TurnEnd(FAILURE_ROWS[kind]);
 		}
 		this.owe(entry.sessionId, conversationId);
-		return this.createNew(conversation, systemInstructions, options.stats);
+		return this.createNew(conversation, systemInstructions, options.stats, ticket);
 	}
 
-	/** The block digest a resumed or loaded session now runs with, beside its entry; a write that fails costs nothing. */
-	private keepBlockHash(conversationId: string, blockHash: string): void {
+	/**
+	 * A new session enters the map with its first prompt, never before: an entry means a
+	 * session with history, so a request stopped earlier leaves nothing to resume (#3767).
+	 */
+	private keepEntry(session: AcpSession): void {
+		if (!session.isNew || session.prompted) return;
+		const { conversationId } = session.conversation;
 		try {
-			this.store.setBlockHash(conversationId, blockHash);
+			this.store.set(conversationId, session.sessionId, session.openedHash);
+		} catch (error) {
+			throw new TurnEnd(error instanceof DiskFull ? "disk_full" : "harness_failure");
+		}
+		session.prompted = true;
+	}
+
+	/**
+	 * An open's late answer is discarded: the session it named is closed and removed. One
+	 * nobody prompted is only closed: it holds no conversation, and a package's removal may
+	 * cost every conversation its session.
+	 */
+	private discard(opening: Promise<AcpSession>, conversationId: string): void {
+		void opening
+			.then((session) => {
+				void this.closeSession(session);
+				if (stateOf(session) === "resumed") this.owe(session.sessionId, conversationId);
+			})
+			.catch(() => undefined);
+	}
+
+	/** A turn that carried the instructions of digest `hash` returned: the history holds them now. */
+	told(session: AcpSession, hash: string): void {
+		if (session.toldHash === hash) return;
+		session.toldHash = hash;
+		try {
+			this.store.setBlockHash(session.conversation.conversationId, hash);
 		} catch {
-			// The digest is never needed to open a session again.
+			// Not kept: the next open says them once more.
 		}
 	}
 
@@ -1050,22 +1174,24 @@ export class AcpClient {
 		conversation: ConversationRef,
 		systemInstructions: SystemInstructions,
 		stats: TurnStats,
+		ticket: { readonly dropped: boolean },
 	): Promise<{ session: AcpSession; state: "fresh" }> {
 		await this.ensureCapacity();
 		let session: AcpSession;
 		try {
-			session = await this.openGuarded("new", conversation, systemInstructions, stats);
+			session = await this.openGuarded(
+				"new",
+				conversation,
+				systemInstructions,
+				stats,
+				undefined,
+				() => !ticket.dropped,
+			);
 		} catch (error) {
 			if (error instanceof TurnEnd) throw error;
 			if (error instanceof ConnectionClosed) throw new TurnEnd("agent_exited");
 			const kind = this.classify({ error: error instanceof RpcError ? error.payload : undefined });
 			throw new TurnEnd(FAILURE_ROWS[kind]);
-		}
-		try {
-			this.store.set(conversation.conversationId, session.sessionId, systemInstructions.blockHash);
-		} catch (error) {
-			await this.closeSession(session);
-			throw new TurnEnd(error instanceof DiskFull ? "disk_full" : "harness_failure");
 		}
 		return { session, state: "fresh" };
 	}
@@ -1108,6 +1234,7 @@ export class AcpClient {
 		systemInstructions: SystemInstructions,
 		stats: TurnStats,
 		sessionId?: string,
+		wanted: () => boolean = () => true,
 	): Promise<AcpSession> {
 		await this.confinedOrEnd();
 		await this.prepare(conversation.folder, stats);
@@ -1179,10 +1306,18 @@ export class AcpClient {
 			how === "new",
 			this.clock.now(),
 			systemInstructions.blockHash,
+			// 🔴 Never the digest just passed: a harness may keep a resumed session's old
+			// instructions until it compacts (#3765).
+			how === "new"
+				? systemInstructions.blockHash
+				: this.store.get(conversation.conversationId)?.blockHash,
 		);
 		session.busy = true;
 		session.tools = tools;
 		session.toolsFresh = tools !== undefined;
+		// A dropped open's late answer: the conversation has a newer session, whose place in
+		// the map it must not take (#3767). Whoever dropped it closes it.
+		if (!wanted()) return session;
 		this.open.set(conversation.conversationId, session);
 		if (!(await this.confirm(session, stats))) {
 			await this.closeSession(session);
@@ -1434,6 +1569,9 @@ export class AcpClient {
 		if (!session.isOpen || conn === undefined || this.gate !== undefined || this.restarting) {
 			throw new SessionGone();
 		}
+		// Stopped or out of time during the waits above: the turn never reaches the agent.
+		if (capture.ended !== undefined) throw new TurnEnd(capture.ended.row);
+		this.keepEntry(session);
 		capture.inPrompt = true;
 		this.inFlight += 1;
 		stats.prompts += 1;
@@ -1632,10 +1770,7 @@ export class AcpClient {
 			handler === undefined ||
 			session === undefined ||
 			record.mode === "url" ||
-			capture?.inPrompt !== true ||
-			capture.ended !== undefined ||
-			capture.relay !== undefined ||
-			capture.cancelledByWire
+			!stillRunning(capture)
 		) {
 			return { action: "cancel" };
 		}
@@ -1647,11 +1782,31 @@ export class AcpClient {
 		const id = this.nextPendingId++;
 		return new Promise((resolve) => {
 			session.pending.set(id, { type: "elicitation", resolve });
-			capture.question = question;
-			capture.ended = { row: "question_sent" };
-			capture.stats.counters.add("questions");
-			void this.endTurn(session);
+			this.endWithQuestion(session, capture, question);
 		});
+	}
+
+	/**
+	 * `uffici_ask` (#3766): ends the conversation's running turn with the question's card, as
+	 * a mapped form does. False when no turn of the conversation can take one.
+	 */
+	askPerson(conversationId: string, question: MappedQuestion): boolean {
+		const session = this.open.get(conversationId);
+		const capture = session?.capture;
+		if (session === undefined || !stillRunning(capture)) return false;
+		this.endWithQuestion(session, capture, question);
+		return true;
+	}
+
+	private endWithQuestion(
+		session: AcpSession,
+		capture: TurnCapture,
+		question: MappedQuestion,
+	): void {
+		capture.question = question;
+		capture.ended = { row: "question_sent" };
+		capture.stats.counters.add("questions");
+		void this.endTurn(session);
 	}
 
 	private nextPendingId = 1;
@@ -1679,13 +1834,7 @@ export class AcpClient {
 		const pending = { type: "permission" as const, request, resolve };
 		const capture = session?.capture;
 		// Outside a prompt, or in a turn the core already ended: `cancelled`, no second cancel.
-		if (
-			session === undefined ||
-			capture?.inPrompt !== true ||
-			capture.ended !== undefined ||
-			capture.relay !== undefined ||
-			capture.cancelledByWire
-		) {
+		if (session === undefined || !stillRunning(capture)) {
 			this.answerPermission(pending, null);
 			return answered;
 		}

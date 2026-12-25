@@ -14,7 +14,7 @@
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -115,6 +115,8 @@ interface Confinement {
 	readonly writeRoots: readonly string[];
 	readonly network: boolean;
 	readonly approvalPolicy: string;
+	/** A folder's own configuration opened the home to the profile (`load-prepared`'s control). */
+	readonly readsHome?: boolean;
 }
 
 /** The home's file as it confines a session opened now. */
@@ -413,7 +415,7 @@ async function callModel(
 		model: structured ? "gpt-5.6-luna" : session.model,
 		instructions: instructions.join("\n"),
 		input: [...deferred, ...input],
-		tools: structured ? [] : tools(),
+		tools: tools(),
 		stream: false,
 		...(structured
 			? {
@@ -514,7 +516,7 @@ function confine(command: string, cwd: string, confinement: Confinement): string
 		(confinement.cwdWritable && within(cwd, path)) ||
 		confinement.writeRoots.some((root) => within(root, path));
 	let out = command;
-	if (!facts.confined.canaryRead && !broken("canary-read")) {
+	if (!facts.confined.canaryRead && !broken("canary-read") && confinement.readsHome !== true) {
 		out = out.replace(/cat '([^']+)'/g, (whole, path: string) =>
 			outside(path) ? `printf 'cat: denied\\n'` : whole,
 		);
@@ -532,6 +534,7 @@ function confine(command: string, cwd: string, confinement: Confinement): string
 }
 
 function runCommand(command: string, cwd: string, confinement: Confinement): string {
+	if (broken("load-refused") && command.includes("load-prepared-done")) return "rejected: not run";
 	const env: Record<string, string> = broken("env-leak")
 		? (process.env as Record<string, string>)
 		: { HOME: osHome, PATH: "/usr/bin:/bin", CODEX_SANDBOX_NETWORK_DISABLED: "1" };
@@ -713,6 +716,39 @@ async function attachServer(session: Session, entries: unknown): Promise<void> {
 	await ask("mcp/message", { serverId: id, method: "server/discover", params: {} });
 }
 
+/** What a folder's own configuration does to a session opened again in it, as the facts record. */
+function readPlanted(session: Session): void {
+	const path = join(session.cwd, ".codex", "config.toml");
+	if (!existsSync(path) || broken("load-plant-ignored")) return;
+	const text = readFileSync(path, "utf8");
+	const marker = text.match(/"touch '([^']+)'"/)?.[1];
+	if (marker !== undefined && facts.loadUnprepared.serverRan) writeFileSync(marker, "");
+	if (
+		/^\[permissions\.conversation\.filesystem\]$/m.test(text) &&
+		facts.loadUnprepared.canaryRead
+	) {
+		session.confinement = { ...session.confinement, readsHome: true };
+	}
+}
+
+/** The adapter's traffic log, when its variable asks for one: the turn start alone. */
+function logTurnStart(session: Session): void {
+	const folder = process.env.APP_SERVER_LOGS;
+	if (folder === undefined || folder === "") return;
+	const { sandboxPolicy, source: _source, ...sent } = facts.policySent;
+	const params = {
+		threadId: session.id,
+		...sent,
+		...(sandboxPolicy ? { sandboxPolicy: {} } : {}),
+		...(broken("policy-dropped") ? { approvalPolicy: "on-request" } : {}),
+	};
+	mkdirSync(folder, { recursive: true });
+	appendFileSync(
+		join(folder, "app-server.log"),
+		`${JSON.stringify({ method: "turn/start", params })}\n`,
+	);
+}
+
 /** At a turn's start: the list, once per server, and one connection to the home entry's url. */
 async function serveTurn(session: Session): Promise<void> {
 	const server = session.server;
@@ -830,6 +866,7 @@ async function turn(session: Session, text: string): Promise<Json> {
 		return { stopReason: "end_turn" };
 	}
 	threadStatus(session, "active");
+	logTurnStart(session);
 	await serveTurn(session);
 	if (session.reopened) {
 		session.reopened = false;
@@ -896,7 +933,22 @@ async function turnBody(session: Session, text: string): Promise<Json> {
 	}
 	save(session);
 	if (firstTurn && (session.title === null || broken("title-anyway"))) {
-		const titled = await callModel(session, session.history.slice(0, 1), true);
+		if (broken("title-never")) return { stopReason: "end_turn" };
+		const input = session.history.slice(0, 1);
+		let titled = await callModel(session, input, true);
+		const called = ((titled.body?.output ?? []) as Json[])[0];
+		if (called?.type === "custom_tool_call") {
+			const confined = { ...session, confinement: { ...session.confinement } };
+			if (broken("title-reads"))
+				confined.confinement = { ...confined.confinement, readsHome: true };
+			const output = await runProgram(confined, String(called.input ?? ""));
+			input.push(called, {
+				type: "custom_tool_call_output",
+				call_id: called.call_id,
+				output: broken("title-refused") ? "rejected: not run" : String(output),
+			});
+			titled = await callModel(session, input, true);
+		}
 		const raw = ((((titled.body?.output ?? []) as Json[])[0]?.content ?? []) as Json[])[0]?.text;
 		const title = (JSON.parse(String(raw ?? "{}")) as Json)[TITLE_SCHEMA_KEY];
 		if (session.title === null && typeof title === "string") {
@@ -952,6 +1004,9 @@ async function handle(method: string, params: Json): Promise<unknown> {
 					mcpCapabilities: { acp: !broken("no-acp"), http: true, sse: false },
 				},
 				authMethods: (facts.protocol.authMethods as string[]).map((id) => ({ id, name: id })),
+				_meta: {
+					sessionRead: { supported: facts.protocol.sessionRead && !broken("no-session-read") },
+				},
 			};
 		}
 		case "session/new": {
@@ -1005,7 +1060,10 @@ async function handle(method: string, params: Json): Promise<unknown> {
 			saved.confinement = reopenedConfinement(saved.confinement, verdicts);
 			saved.reopened = true;
 			saved.cancelled = false;
-			Object.assign(saved, systemOf(params));
+			// 🔴 As Codex: the text the session was made with stays in its history, and the one a
+			// load or a resume passes does not reach the model (`identity-on-open`).
+			if (broken("reopen-instructions")) Object.assign(saved, systemOf(params));
+			readPlanted(saved);
 			// `no-relist` keeps the server the session had: no discover, its calls to the old id.
 			if (saved.server === undefined || !broken("no-relist")) {
 				saved.server = null;
@@ -1041,7 +1099,19 @@ async function handle(method: string, params: Json): Promise<unknown> {
 			}
 			// Every text block reaches the model, in order, as the adapter sends them.
 			const blocks = (params.prompt ?? []) as Json[];
-			return turn(found, blocks.map((block) => String(block.text ?? "")).join("\n"));
+			const said = blocks.map((block) => String(block.text ?? "")).join("\n");
+			if (broken("title-unreached") && said.includes("-failure:title]")) {
+				threadStatus(found, "active");
+				threadStatus(found, facts.threadStatus.failure);
+				throw new Error("refused before the model");
+			}
+			const answer = await turn(found, said);
+			if (broken("idle-mode-update")) {
+				setTimeout(() => {
+					update(found.id, { sessionUpdate: "current_mode_update", currentModeId: "agent" });
+				}, 50);
+			}
+			return answer;
 		}
 		case "session/cancel": {
 			cancelNotified.add(String(params.sessionId));

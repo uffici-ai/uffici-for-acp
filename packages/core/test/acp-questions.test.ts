@@ -39,7 +39,6 @@ const form = (message = "MARK-form") => ({
 });
 
 const QUESTION: MappedQuestion = {
-	id: "pick_city",
 	prompt: "Which office should I check?",
 	choices: ["Lisbon", "Porto"],
 	multiSelect: false,
@@ -94,7 +93,7 @@ describe("the question card", () => {
 		expect(posts[0]).not.toHaveProperty("question");
 		expect(posts[1]).toMatchObject({
 			text: "Which office should I check?",
-			question: { id: "pick_city", choices: ["Lisbon", "Porto"], multiSelect: false },
+			question: { id: "ask_r1", choices: ["Lisbon", "Porto"], multiSelect: false },
 		});
 
 		// The person's answer is a member's message: a new turn on the same session.
@@ -208,7 +207,6 @@ describe("the question card", () => {
 	it("puts a form's other questions as lines of the same post, and keeps the first ten choices, saying so", async () => {
 		const many = Array.from({ length: 12 }, (_, index) => `choice ${index + 1}`);
 		rig = await start({
-			id: "q",
 			prompt: "First?",
 			choices: many,
 			multiSelect: true,
@@ -219,7 +217,7 @@ describe("the question card", () => {
 		await rig.closed("r1");
 		const [post] = rig.posts("r1");
 		expect(post?.text).toBe(`First?\n\nSecond?\nThird?\n\n${CHOICES_LEFT_OUT_LINE}`);
-		expect(post?.question).toEqual({ id: "q", choices: many.slice(0, 10), multiSelect: true });
+		expect(post?.question).toEqual({ id: "ask_r1", choices: many.slice(0, 10), multiSelect: true });
 	});
 
 	it("posts the question as text with its choices to a companion without `question`, and still ends the turn", async () => {
@@ -257,18 +255,20 @@ describe("questionPost and the handler", () => {
 	it("clips a choice past 200 characters, drops empty ones, and makes the id the wire's", () => {
 		const long = "x".repeat(205);
 		const { answer, post } = questionPost(
-			{ id: "a b/c", prompt: "Q?", choices: [long, " ", "ok"], multiSelect: false },
+			{ prompt: "Q?", choices: [long, " ", "ok"], multiSelect: false },
 			"",
 			true,
+			"a b/c",
 		);
 		expect(answer).toBeUndefined();
 		expect(post.text).toBe(`Q?\n\n${CHOICES_LEFT_OUT_LINE}`);
 		expect(post.question).toEqual({
-			id: "a_b_c",
+			id: "ask_a_b_c",
 			choices: ["x".repeat(200), "ok"],
 			multiSelect: false,
 		});
-		expect(questionPost({ ...QUESTION, id: "" }, "", true).post.question?.id).toBe("question");
+		const { id } = questionPost(QUESTION, "", true, "r".repeat(300)).post.question ?? {};
+		expect(id).toHaveLength(200);
 	});
 
 	it("says choices were left out in the plain-text form too", () => {
@@ -276,6 +276,7 @@ describe("questionPost and the handler", () => {
 			{ ...QUESTION, choices: Array.from({ length: 11 }, (_, index) => `c${index}`) },
 			"Before.",
 			false,
+			"r1",
 		);
 		expect(post.text.startsWith("Before.\n\nWhich office should I check?\n\n- c0")).toBe(true);
 		expect(post.text).toContain("- c9");
@@ -284,7 +285,12 @@ describe("questionPost and the handler", () => {
 	});
 
 	it("keeps the text written before a question OUT of the card's post (#3538)", () => {
-		const { answer, post } = questionPost(QUESTION, "The secret word is **FILE-KIWI**.", true);
+		const { answer, post } = questionPost(
+			QUESTION,
+			"The secret word is **FILE-KIWI**.",
+			true,
+			"r1",
+		);
 		expect(answer).toBe("The secret word is **FILE-KIWI**.");
 		expect(post.text).toBe(QUESTION.prompt);
 		expect(post.question?.choices).toEqual(QUESTION.choices);
@@ -292,8 +298,8 @@ describe("questionPost and the handler", () => {
 
 	it("drops the question the agent wrote out before asking it, with its list (#3538)", () => {
 		const written = `The amounts add up to 42.\n\n${QUESTION.prompt}\n- one\n- two`;
-		expect(questionPost(QUESTION, written, true).answer).toBe("The amounts add up to 42.");
-		expect(questionPost(QUESTION, `${QUESTION.prompt}\n- one`, true).answer).toBeUndefined();
+		expect(questionPost(QUESTION, written, true, "r1").answer).toBe("The amounts add up to 42.");
+		expect(questionPost(QUESTION, `${QUESTION.prompt}\n- one`, true, "r1").answer).toBeUndefined();
 	});
 
 	it("keeps the prose written after the restated question's list (#3539 review)", () => {

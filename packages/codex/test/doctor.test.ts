@@ -16,7 +16,7 @@ import {
 	type Instance,
 	type SandboxVerdict,
 } from "@uffici-for-acp/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { DEFAULT_MODEL_ID, FIXED_MODE } from "../src/config.ts";
 import {
@@ -274,6 +274,7 @@ describe("the Codex doctor's other answers", () => {
 
 	it("on Linux, adds the pointer to preparing the machine to the exit-21 sentence, and only there (#3419)", async () => {
 		const pluginDir = mkdtempSync(join(tmpdir(), "uffici-doctor-"));
+		onTestFinished(() => rmSync(pluginDir, { recursive: true, force: true }));
 		writeFileSync(join(pluginDir, "uffici-plugin.json"), readFileSync(MANIFEST, "utf8"));
 		const sandboxLine = async (system: NodeJS.Platform, verdict: SandboxVerdict) => {
 			const line = codexDoctorLines({ pluginDir, system, sandbox: async () => verdict }).find(

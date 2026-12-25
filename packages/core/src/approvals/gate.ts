@@ -26,6 +26,7 @@ import type {
 	PermissionRequest,
 	SettingDeclaration,
 } from "../harness-package.ts";
+import { readLocalPolicy } from "../local-policy.ts";
 import type { HarnessRequestAnswer, HarnessRequestPolicy } from "../permissions.ts";
 import { readKeptSettings, validateSettings } from "../settings.ts";
 import { type Availability, OpenApprovals, readAvailability } from "./open-list.ts";
@@ -345,7 +346,8 @@ export function approvalsLine(declaration: readonly SettingDeclaration[]): Docto
 			const declared = declaration.some((entry) => entry.key === "approvals");
 			const kept = readKeptSettings(instance.dataDir);
 			const setting = declared
-				? validateSettings(declaration, kept?.settings ?? {}).settings.approvals
+				? validateSettings(declaration, kept?.settings ?? {}, readLocalPolicy(instance.dataDir))
+						.settings.approvals
 				: undefined;
 			if (setting !== "ask") return { ok: true, text: "approvals: never (nobody is asked)" };
 			switch (readAvailability(instance.dataDir)) {

@@ -5,6 +5,7 @@
  */
 
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -231,6 +232,96 @@ describe("checkExtraFolders on a real tree (requirements 10, 11, 19)", () => {
 			expect(overlapsDenyRoot(join(userHome, denied), roots)).toBe(true);
 		}
 		expect(overlapsDenyRoot(rig.ufficiHome, roots)).toBe(true);
+	});
+});
+
+describe("the fixed deny roots (#3673)", () => {
+	it("🔴 refuses the folders a program runs from outside the sandbox, and the credential folders, in both lists", async () => {
+		const { rig, root, userHome } = await folderRig();
+		made.push(rig.root);
+		const place = placeOf(rig, root);
+		const denied = [
+			".local",
+			".local/bin",
+			".local/share/systemd/user",
+			".config",
+			".config/systemd/user",
+			".config/autostart",
+			".config/gcloud",
+			"Library/LaunchAgents",
+			"Library",
+			".aws",
+			".kube",
+			".docker",
+			".gnupg",
+		];
+		for (const name of denied) mkdirSync(join(userHome, name), { recursive: true });
+		for (const name of denied) {
+			const path = join(userHome, name);
+			const verdicts = checkExtraFolders(
+				{
+					...DEFAULT_SETTINGS,
+					"sandbox.extraReadFolders": [path],
+					"sandbox.extraWriteFolders": [path],
+				},
+				{ place, userHome },
+			);
+			expect(verdicts.read[0], `read ${name}`).toEqual({
+				index: 0,
+				state: "refused",
+				reason: "denied_root",
+			});
+			expect(verdicts.write[0], `write ${name}`).toEqual({
+				index: 0,
+				state: "refused",
+				reason: "denied_root",
+			});
+		}
+		// An ordinary project folder still passes.
+		const project = join(userHome, "projects", "site");
+		expect(
+			checkExtraFolders(
+				{ ...DEFAULT_SETTINGS, "sandbox.extraWriteFolders": [project] },
+				{ place, userHome },
+			).write[0]?.state,
+		).toBe("in_force");
+	});
+});
+
+describe("a folder typed in another letter case (#3774)", () => {
+	it("🔴 meets its deny root wherever the file system ignores case", async (context) => {
+		const { rig, root, userHome } = await folderRig();
+		made.push(rig.root);
+		// Only such a file system (macOS's) opens the folder by this name at all.
+		if (!existsSync(join(userHome, ".SSH"))) return context.skip();
+		const verdicts = checkExtraFolders(
+			{
+				...DEFAULT_SETTINGS,
+				"sandbox.extraReadFolders": [join(userHome, "projects", "SITE")],
+				"sandbox.extraWriteFolders": [join(userHome, ".SSH"), join(userHome, ".Codex")],
+			},
+			{ place: placeOf(rig, root), userHome },
+		);
+		expect(verdicts.write).toEqual([
+			{ index: 0, state: "refused", reason: "denied_root" },
+			{ index: 1, state: "refused", reason: "denied_root" },
+		]);
+		// An allowed one reaches the sandbox as it is spelled on disk.
+		expect(verdicts.read).toEqual([
+			{ index: 0, state: "in_force", resolved: join(userHome, "projects", "site") },
+		]);
+	});
+
+	it("🔴 is resolved by the native call alone, on every system (static)", () => {
+		for (const file of [
+			"../src/settings.ts",
+			"../src/log-rules.ts",
+			"../../core/src/local-policy.ts",
+		]) {
+			const text = readFileSync(new URL(file, import.meta.url), "utf8");
+			expect(text.match(/realpathSync\.native\(/g)?.length ?? 0, file).toBeGreaterThan(0);
+			expect(text.match(/realpathSync\(/g), file).toBe(null);
+		}
 	});
 });
 

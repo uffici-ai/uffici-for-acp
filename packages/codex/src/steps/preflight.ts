@@ -7,10 +7,11 @@
 import { spawnSync } from "node:child_process";
 
 import { machinePolicy } from "../policy.ts";
+import { type SystemFacts, supportedSystem } from "../systems.ts";
 import { findOnPath } from "./path.ts";
 
 /** The step's exit codes: each has its sentence in the manifest's `preflight.failures`. */
-export const PREFLIGHT_EXIT = { sandbox: 21, machinePolicy: 24 } as const;
+export const PREFLIGHT_EXIT = { sandbox: 21, unsupportedSystem: 23, machinePolicy: 24 } as const;
 
 /** bubblewrap's own start, exactly as Codex's commands would need it (#3386 b-1, b-4). */
 export const BWRAP_PROBE_ARGS = ["--ro-bind", "/", "/", "--unshare-user", "--unshare-net", "true"];
@@ -21,6 +22,8 @@ export interface PreflightOptions {
 	readonly policyRoot?: string;
 	/** Runs bubblewrap; answers its exit status. */
 	readonly runBwrap?: (bwrap: string, args: readonly string[]) => number | null;
+	/** The system's facts for the allow-list (#3419); this machine's by default. */
+	readonly systemFacts?: Omit<SystemFacts, "platform">;
 }
 
 function runBwrap(bwrap: string, args: readonly string[]): number | null {
@@ -30,6 +33,10 @@ function runBwrap(bwrap: string, args: readonly string[]): number | null {
 /** The step: 0, or the exit code of the first thing missing. */
 export function preflight(options: PreflightOptions = {}): number {
 	const system = options.system ?? process.platform;
+	// The allow-list first: an unsupported system is refused by name, whatever else holds.
+	// The platform is pinned last, so one source decides it for every check below.
+	if (!supportedSystem({ ...options.systemFacts, platform: system }))
+		return PREFLIGHT_EXIT.unsupportedSystem;
 	if (system === "linux") {
 		const bwrap = findOnPath("bwrap", (options.env ?? process.env).PATH);
 		if (bwrap === null) return PREFLIGHT_EXIT.sandbox;

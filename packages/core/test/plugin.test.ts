@@ -343,4 +343,11 @@ describe("the plugin's small parts", () => {
 		expect(machineFactsOf({ workspace: 3 })).toEqual({});
 		expect(machineFactsOf(undefined)).toEqual({});
 	});
+	it("🔴 reads the machine's deny roots from the companion's hello golden (#3673)", () => {
+		expect(
+			machineFactsOf(golden("hello-companion-with-machine") as Record<string, unknown>),
+		).toEqual({
+			denyRoots: ["/home/agent/bin"],
+		});
+	});
 });
