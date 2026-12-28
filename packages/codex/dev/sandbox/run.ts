@@ -242,7 +242,7 @@ class Mock {
 		private readonly config: { commands: ReturnType<MockCore["readCommandsFile"]> | null },
 		private readonly core: MockCore,
 		private readonly responses: MockResponses,
-		private readonly shapes: ReturnType<MockCore["readToolShapes"]>,
+		private readonly shapes: ReturnType<MockCore["programShapes"]>,
 		private readonly runDir: string,
 	) {}
 
@@ -277,7 +277,7 @@ class Mock {
 			config as { commands: ReturnType<MockCore["readCommandsFile"]> | null },
 			core,
 			responses,
-			core.readToolShapes(server.TOOL_SHAPES_PATH),
+			core.programShapes(core.readToolShapes(server.TOOL_SHAPES_PATH)),
 			runDir,
 		);
 		return mock;

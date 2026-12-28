@@ -20,7 +20,7 @@ function rest(fd: number): string {
 	return buffer.subarray(0, count).toString("utf8");
 }
 
-describe("the sign-in menu's answer (#3642 review)", () => {
+describe("the sign-in menu's answer", () => {
 	it("🔴 reads one line and never past its newline: a key typed ahead stays for the way", () => {
 		const fd = descriptorOver("3\nsk-typed-ahead\n");
 		expect(readMenuLine(fd, readSync)).toBe("3");

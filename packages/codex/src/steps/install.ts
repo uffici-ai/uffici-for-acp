@@ -10,10 +10,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-
+import { findOnPath } from "@uffici-for-acp/core/kit";
 import { layoutHome } from "../home.ts";
 import { hashFile, PROGRAM_HASH_FILE, programPath } from "../program.ts";
-import { findOnPath } from "./path.ts";
 
 /** The step's exit codes: each has its sentence in the manifest's `install` step. */
 export const INSTALL_EXIT = { registry: 20, usage: 2 } as const;

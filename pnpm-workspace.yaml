@@ -16,8 +16,9 @@ allowBuilds:
 # refuses to run while the installed tree disagrees with it.
 verifyDepsBeforeRun: error
 
-# The Codex adapter (a development dependency of packages/codex, #3289) asks for
-# its protocol library by a range; it runs the copy bundled into its own file,
-# and the one it resolves is held at the version this project pins (2.12.0).
+# The Codex adapter (a development dependency of packages/codex) asks for its
+# protocol library by a range; it runs the copy bundled into its own file, and
+# the one it resolves is held at the version this project pins (2.12.0). The
+# Claude adapter pins its own exactly and is left to it.
 overrides:
-  "@agentclientprotocol/sdk": 2.12.0
+  "@agentclientprotocol/codex-acp>@agentclientprotocol/sdk": 2.12.0

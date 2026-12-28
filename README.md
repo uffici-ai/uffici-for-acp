@@ -6,15 +6,18 @@ next to the Uffici companion on your machine, as a program of its own, and turns
 the conversations your Uffici agent is asked to answer into sessions of the
 harness — so the agent works in Uffici with the harness you already use.
 
-**A preview.** The one plugin today is for Codex. Uffici offers it only to the
-organizations it has enabled, and it is not ready for general use: read
-[What works today](#what-works-today) before you install it.
+**A preview.** There are two plugins today: one for Codex and one for Claude Agent
+(Anthropic's coding agent, harness kind `claude-code`). Uffici offers each only to the
+organizations it has enabled, and neither is ready for general use: read
+[What works today](#what-works-today) before you install one.
 
 ## What is here
 
 - A core shared by every harness: the connection to the companion, and the one
   list of what a harness package must provide.
-- One package per harness. The first is for Codex.
+- One package per harness: Codex's (`packages/codex`) and Claude Agent's
+  (`packages/claude-code`). Each ships as its own release archive,
+  `uffici-for-acp-<kind>.tar.gz`, with this README inside.
 
 The core holds no knowledge of any particular harness; each harness's package
 holds all of it.
@@ -55,6 +58,21 @@ extra folders, approvals — and Uffici records each change in the audit trail.
 - **Linux needs its [preparation](#prepare-the-sandbox-on-linux)**, and a Docker container
   needs both of its protections turned off.
 - **What the model reads in the folder is sent to the model's vendor.**
+
+## How the Claude Agent plugin works
+
+It follows the Codex plugin's design: a dedicated instance per agent, with a pinned
+Claude Code program and its ACP adapter from the public package registry, in a home of
+its own; Uffici writes that instance's settings file every time it starts, and nobody uses
+it for their own work. Every command runs in Claude Code's own sandbox, confined to the
+agent's working folder with no network; the program's file tools are held to the same
+folder by a hook the plugin installs, and the plugin declines any permission request that
+still arrives. The instance signs in with an Anthropic API key, written by `uffici sign-in`
+into the instance's home and read by the program alone, never by Uffici. A Claude plan's
+own login exists only where Uffici turned it on for an organization, behind a warning:
+Anthropic does not allow a third party to offer it without its approval. On Linux the
+sandbox needs `bubblewrap` and `socat`, which
+[prepare the sandbox](#prepare-the-sandbox-on-linux) installs.
 
 ## What works today
 
@@ -164,7 +182,8 @@ should know before allowing a command:
 On Linux the sandbox that confines the agent's commands cannot start until
 `prepare-linux-sandbox.sh` has been run once as root. It ships in the plugin's release
 archive, and its source is [dev/prepare-linux-sandbox.sh](dev/prepare-linux-sandbox.sh).
-It installs the `bubblewrap` package if it is missing. Where AppArmor restricts
+It installs the `bubblewrap` and `socat` packages if they are missing (Claude Agent's
+sandbox needs both; Codex's needs `bubblewrap`). Where AppArmor restricts
 unprivileged user namespaces, as on Ubuntu 24.04, it also writes and loads the AppArmor
 profile `/etc/apparmor.d/bwrap`, which lets `/usr/bin/bwrap` create user namespaces; on
 Debian 13 nothing restricts them, and it installs bubblewrap only. Running it again

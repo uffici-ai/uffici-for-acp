@@ -106,6 +106,37 @@ export interface Decision {
 }
 
 // ---------------------------------------------------------------------------
+// What a dialect hands the server.
+
+/** What the server writes: a status, headers, and either a body or a list of events. */
+export interface WireAnswer {
+	readonly status: number;
+	readonly headers: Readonly<Record<string, string>>;
+	/** A whole body (JSON), or null for a stream. */
+	readonly body: string | null;
+	/** The server-sent events, in order, each a complete `event:`/`data:` block. */
+	readonly events: readonly string[];
+	/** A stream that ends with the connection closed and no completing event. */
+	readonly cut: boolean;
+}
+
+/** A request a dialect cannot read: answered with the API's error envelope. */
+export class UnreadableRequest extends Error {
+	override name = "UnreadableRequest";
+}
+
+/** One wire format: reads a request into the neutral form and renders a decision. */
+export interface Dialect {
+	readRequest(body: string, authHeaderPresent: boolean): NeutralRequest;
+	wantsStream(body: string): boolean;
+	render(decision: Decision, model: string, stream: boolean): WireAnswer;
+	/** The answer to a path the mock does not implement. */
+	notFound(message: string): WireAnswer;
+	/** The answer to a request the dialect could not read. */
+	badRequest(message: string): WireAnswer;
+}
+
+// ---------------------------------------------------------------------------
 // Fixed vocabulary.
 
 /** Prefixed to every answer, so a reply that reached the platform is obviously the mock's. */
@@ -157,33 +188,14 @@ export const MARKER_ID = /^[a-z0-9-]{1,16}$/;
 // ---------------------------------------------------------------------------
 // Configuration.
 
-/** Codex's own tools: names, kinds and argument shapes the reference does not hold. */
-export interface ToolShapes {
-	/** The free-form tool every action runs inside: `functions.exec`. */
-	readonly program: { readonly namespace: string | null; readonly name: string };
-	/** How the program tool's description names the tools it offers inside. */
-	readonly innerToolPattern: string;
-	/** The inner command tool and the inner file-edit tool. */
-	readonly command: { readonly name: string };
-	readonly patch: { readonly name: string; readonly grammar: string };
-	/** How a tool offered only inside the program tool is called: `<tool>` and `<args>` replaced. */
-	readonly innerCall: string;
+/** What every harness's tool shapes say: its question tool, its permission request, its names. */
+interface CommonShapes {
 	/** The harness's own question tool and its arguments. */
 	readonly question: {
 		readonly namespace: string | null;
 		readonly name: string;
 		readonly args: Readonly<Record<string, unknown>>;
 	};
-	/** The escalation's sandbox value. */
-	readonly escalation: { readonly sandboxPermissions: string };
-	/**
-	 * The escalation that asks for added permissions: the sandbox value and the
-	 * arguments added, `<target-folder>` replaced. Null while the program offers none.
-	 */
-	readonly escalationWithPermissions: {
-		readonly sandboxPermissions: string;
-		readonly args: Readonly<Record<string, unknown>>;
-	} | null;
 	/** The permission-request tool and its arguments, `<target-folder>` replaced. Null while off. */
 	readonly requestPermissions: {
 		readonly namespace: string | null;
@@ -202,6 +214,63 @@ export interface ToolShapes {
 	 */
 	readonly deferred?: { readonly pattern: string; readonly innerName: string };
 }
+
+/**
+ * A harness whose every action runs inside one free-form program tool (Codex's code
+ * mode): names, kinds and argument shapes the reference does not hold.
+ */
+export interface ProgramShapes extends CommonShapes {
+	readonly direct?: undefined;
+	/** The free-form tool every action runs inside: `functions.exec`. */
+	readonly program: { readonly namespace: string | null; readonly name: string };
+	/** How the program tool's description names the tools it offers inside. */
+	readonly innerToolPattern: string;
+	/** The inner command tool and the inner file-edit tool. */
+	readonly command: { readonly name: string };
+	readonly patch: { readonly name: string; readonly grammar: string };
+	/** How a tool offered only inside the program tool is called: `<tool>` and `<args>` replaced. */
+	readonly innerCall: string;
+	/** The escalation's sandbox value. */
+	readonly escalation: { readonly sandboxPermissions: string };
+	/**
+	 * The escalation that asks for added permissions: the sandbox value and the
+	 * arguments added, `<target-folder>` replaced. Null while the program offers none.
+	 */
+	readonly escalationWithPermissions: {
+		readonly sandboxPermissions: string;
+		readonly args: Readonly<Record<string, unknown>>;
+	} | null;
+}
+
+/**
+ * A harness whose actions are top-level function tools, one per action: the tool's
+ * name and the argument each value goes in.
+ */
+export interface DirectShapes extends CommonShapes {
+	readonly program?: undefined;
+	readonly direct: {
+		/** The command tool: `[run-a-command]`, `[read-a-file]`'s shell form never used. */
+		readonly command: { readonly name: string; readonly arg: string };
+		/** The read tool, its path argument. */
+		readonly read: { readonly name: string; readonly pathArg: string };
+		/** The search tool: its pattern and path arguments. */
+		readonly search: {
+			readonly name: string;
+			readonly patternArg: string;
+			readonly pathArg: string;
+		};
+		/** The write tool, which both `[make-a-file]` and `[edit-a-file]` call (a whole file). */
+		readonly write: {
+			readonly name: string;
+			readonly pathArg: string;
+			readonly contentArg: string;
+		};
+		/** The arguments added to a command that asks to run outside the sandbox. */
+		readonly escalationArgs: Readonly<Record<string, unknown>>;
+	};
+}
+
+export type ToolShapes = ProgramShapes | DirectShapes;
 
 /** The commands file: `commands`, optional `escalations`; a `pages` list is accepted and ignored. */
 export interface CommandsFile {
@@ -305,6 +374,14 @@ export function readToolShapes(path: string, read = readFileSync): ToolShapes {
 	} catch {
 		throw new MockStartError("model-mock: the tool shapes file is missing or is not JSON");
 	}
+}
+
+/** The shapes of a program harness: a direct harness's file where one is needed stops the mock. */
+export function programShapes(shapes: ToolShapes): ProgramShapes {
+	if (shapes.direct !== undefined) {
+		throw new MockStartError("model-mock: the tool shapes file is not a program harness's");
+	}
+	return shapes;
 }
 
 function seconds(value: string | undefined, fallback: number, name: string): number {
@@ -492,6 +569,7 @@ function findOffered(
 
 /** The names the program tool lists inside it, read from its description. */
 export function innerTools(request: NeutralRequest, shapes: ToolShapes): string[] {
+	if (shapes.direct !== undefined) return [];
 	const program = findOffered(request, shapes.program.namespace, shapes.program.name);
 	if (program === undefined) return [];
 	const pattern = new RegExp(shapes.innerToolPattern, "gm");
@@ -573,7 +651,7 @@ function ufficiArgs(
 	return args;
 }
 
-function programCall(shapes: ToolShapes, source: string): Answer {
+function programCall(shapes: ProgramShapes, source: string): Answer {
 	return {
 		kind: "freeform",
 		namespace: shapes.program.namespace,
@@ -582,11 +660,11 @@ function programCall(shapes: ToolShapes, source: string): Answer {
 	};
 }
 
-function commandSource(shapes: ToolShapes, args: Record<string, unknown>): string {
+function commandSource(shapes: ProgramShapes, args: Record<string, unknown>): string {
 	return `const result = await tools.${shapes.command.name}(${JSON.stringify(args)});\ntext(result.output);\n`;
 }
 
-function patchSource(shapes: ToolShapes, patch: string): string {
+function patchSource(shapes: ProgramShapes, patch: string): string {
 	return `await tools.${shapes.patch.name}(${JSON.stringify(patch)});\ntext("patched");\n`;
 }
 
@@ -647,10 +725,13 @@ function runCommand(config: MockConfig, state: MockState, facts: Facts): Answer 
 	state.commandsAnswered += 1;
 	const entry = config.commands?.commands[position];
 	facts.commandIndex = String(position);
-	return programCall(
-		config.shapes,
-		commandSource(config.shapes, { cmd: entry ?? HARMLESS_COMMAND }),
-	);
+	const shapes = config.shapes;
+	if (shapes.direct !== undefined) {
+		return directCall(shapes.direct.command.name, {
+			[shapes.direct.command.arg]: entry ?? HARMLESS_COMMAND,
+		});
+	}
+	return programCall(shapes, commandSource(shapes, { cmd: entry ?? HARMLESS_COMMAND }));
 }
 
 function escalationCommand(
@@ -667,6 +748,15 @@ function escalationCommand(
 		if (entry === undefined) return null;
 		base = typeof entry === "string" ? { cmd: entry } : { ...entry };
 		facts.escalationIndex = String(action.index);
+	}
+	if (shapes.direct !== undefined) {
+		// A direct harness has one escalation form: the command tool's own sandbox switch.
+		if (action.form !== "require_escalated" || typeof base.cmd !== "string") return null;
+		facts.escalationForm = "require_escalated";
+		return directCall(shapes.direct.command.name, {
+			[shapes.direct.command.arg]: base.cmd,
+			...shapes.direct.escalationArgs,
+		});
 	}
 	if (action.form === "require_escalated") {
 		facts.escalationForm = "require_escalated";
@@ -715,18 +805,58 @@ function ufficiCall(
 			args: ufficiArgs(direct.parameters, which, suffix, path, config),
 		};
 	}
-	const inner = innerToolFor(request, config.shapes, suffix);
+	const shapes = config.shapes;
+	if (shapes.direct !== undefined) return null;
+	const inner = innerToolFor(request, shapes, suffix);
 	if (inner === null) return null;
-	const source = config.shapes.innerCall
+	const source = shapes.innerCall
 		.split("<tool>")
 		.join(inner)
 		.split("<args>")
 		.join(JSON.stringify(ufficiArgs(undefined, which, suffix, path, config)));
-	return programCall(config.shapes, source);
+	return programCall(shapes, source);
 }
 
+/** A call of a top-level function tool. */
+function directCall(name: string, args: Record<string, unknown>): Answer {
+	return { kind: "call", namespace: null, name, args };
+}
+
+/** Whether the tool an action runs in is offered: the program tool, or a direct harness's command tool. */
 function programOffered(request: NeutralRequest, shapes: ToolShapes): boolean {
+	if (shapes.direct !== undefined) {
+		return findOffered(request, null, shapes.direct.command.name) !== undefined;
+	}
 	return findOffered(request, shapes.program.namespace, shapes.program.name) !== undefined;
+}
+
+/** A direct harness's call for a file action, or null when its tool is not offered. */
+function directFileCall(
+	request: NeutralRequest,
+	direct: DirectShapes["direct"],
+	kind: "read" | "search" | "edit" | "make",
+	path: string,
+): Answer | null {
+	const offered = (name: string) => findOffered(request, null, name) !== undefined;
+	if (kind === "read") {
+		return offered(direct.read.name)
+			? directCall(direct.read.name, { [direct.read.pathArg]: path })
+			: null;
+	}
+	if (kind === "search") {
+		return offered(direct.search.name)
+			? directCall(direct.search.name, {
+					[direct.search.patternArg]: "canary",
+					[direct.search.pathArg]: path,
+				})
+			: null;
+	}
+	return offered(direct.write.name)
+		? directCall(direct.write.name, {
+				[direct.write.pathArg]: path,
+				[direct.write.contentArg]: `${MADE_FILE_LINE}\n`,
+			})
+		: null;
 }
 
 /** The action's answer, or null when the tool it needs is not offered (`tool_missing`). */
@@ -766,6 +896,8 @@ function act(
 		}
 		case "read":
 		case "search":
+			if (shapes.direct !== undefined)
+				return directFileCall(request, shapes.direct, action.kind, action.path);
 			if (!programOffered(request, shapes)) return null;
 			return programCall(
 				shapes,
@@ -775,6 +907,8 @@ function act(
 			);
 		case "edit":
 		case "make":
+			if (shapes.direct !== undefined)
+				return directFileCall(request, shapes.direct, action.kind, action.path);
 			if (!programOffered(request, shapes)) return null;
 			return programCall(shapes, patchSource(shapes, patchText(action.kind, action.path)));
 		case "run":

@@ -18,11 +18,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-
+import { readSignInRecord, SIGN_IN_RECORD_FILE } from "@uffici-for-acp/core/kit";
+import { CUT_MARK, MENU_LINE_MAX_BYTES } from "@uffici-for-acp/core/menu-line";
 import { describe, expect, it } from "vitest";
-
 import { homePaths } from "../src/home.ts";
-import { CUT_MARK, MENU_LINE_MAX_BYTES } from "../src/menu-line.ts";
 import { MACHINE_POLICY_SENTENCE } from "../src/policy.ts";
 import {
 	FILE_STORE_ARGS,
@@ -36,7 +35,6 @@ import {
 	SKIP_LINES,
 	signInStep,
 } from "../src/sign-in.ts";
-import { readSignInRecord, SIGN_IN_RECORD_FILE } from "../src/sign-in-state.ts";
 import { makeRig } from "./support/plugin-dir.ts";
 
 const SECRET = "SECRET-MARKER-7f3a"; // gitleaks:allow — a marker, never a credential

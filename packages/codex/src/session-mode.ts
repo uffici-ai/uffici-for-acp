@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { writePrivateJson } from "./private-json.ts";
+import { writePrivateJson } from "@uffici-for-acp/core/kit";
 
 /** The record's file in the data directory. */
 export const SESSION_MODE_FILE = "session-mode.json";

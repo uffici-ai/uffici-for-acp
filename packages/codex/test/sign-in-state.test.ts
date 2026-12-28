@@ -7,18 +7,17 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HarnessSession, TurnOutcome } from "@uffici-for-acp/core";
-import { describe, expect, it } from "vitest";
-
-import { FIXED_MODE } from "../src/config.ts";
-import { homePaths } from "../src/home.ts";
-import { createCodexPackage } from "../src/index.ts";
 import {
 	REFUSAL_HOLD_MS,
 	readSignInRecord,
 	SIGN_IN_RECORD_FILE,
 	SignInTracker,
 	writeSignInRecord,
-} from "../src/sign-in-state.ts";
+} from "@uffici-for-acp/core/kit";
+import { describe, expect, it } from "vitest";
+import { FIXED_MODE } from "../src/config.ts";
+import { homePaths } from "../src/home.ts";
+import { createCodexPackage } from "../src/index.ts";
 import { SIGN_IN_FILE } from "../src/sign-out.ts";
 import { makeRig, rigOptions } from "./support/plugin-dir.ts";
 

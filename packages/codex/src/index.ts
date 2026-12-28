@@ -22,7 +22,7 @@ import {
 	type Settings,
 	type TurnOutcome,
 } from "@uffici-for-acp/core";
-
+import { SignInTracker, setSessionTitle } from "@uffici-for-acp/core/kit";
 import { createActivityReader } from "./activity.ts";
 import {
 	type CodexSettings,
@@ -74,9 +74,7 @@ import {
 	userHomeOf,
 	withAcceptedFolders,
 } from "./settings.ts";
-import { SignInTracker } from "./sign-in-state.ts";
 import { clearInstance, type SignOutRunner, signInState } from "./sign-out.ts";
-import { setSessionTitle } from "./title.ts";
 
 /** The harness kind: the manifest's `harness` and the hello's. */
 export const CODEX_KIND = "codex";

@@ -5,10 +5,9 @@
  */
 
 import { spawnSync } from "node:child_process";
-
+import { findOnPath } from "@uffici-for-acp/core/kit";
 import { machinePolicy } from "../policy.ts";
 import { type SystemFacts, supportedSystem } from "../systems.ts";
-import { findOnPath } from "./path.ts";
 
 /** The step's exit codes: each has its sentence in the manifest's `preflight.failures`. */
 export const PREFLIGHT_EXIT = { sandbox: 21, unsupportedSystem: 23, machinePolicy: 24 } as const;

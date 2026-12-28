@@ -1,0 +1,18 @@
+{
+	"_source": "The paths the pinned Claude program (2.1.355, inside @anthropic-ai/claude-agent-sdk 0.3.355 through @agentclientprotocol/claude-agent-acp 0.120.1) requested of a mock on 2026-12-27 (no key, no real call): the create path, which it sends with a `?beta=true` query the server drops. count_tokens is answered with a fixed zero count. Every other path is answered 404 and logged unknown_path.",
+	"paths": [
+		{
+			"path": "POST /v1/messages",
+			"answer": "messages"
+		},
+		{
+			"path": "POST /v1/messages/count_tokens",
+			"answer": {
+				"status": 200,
+				"body": {
+					"input_tokens": 0
+				}
+			}
+		}
+	]
+}

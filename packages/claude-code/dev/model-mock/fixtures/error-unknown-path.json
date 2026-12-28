@@ -1,0 +1,22 @@
+{
+	"reference": "https://platform.claude.com/docs/en/api/errors (404 not_found_error); read 2026-12-27",
+	"request": {
+		"path": "/v1/complete",
+		"body": {}
+	},
+	"expect": {
+		"status": 404,
+		"headers": {
+			"content-type": "application/json",
+			"request-id": "req_mock"
+		},
+		"body": {
+			"type": "error",
+			"error": {
+				"type": "not_found_error",
+				"message": "The model mock does not implement this path. [error-canary]"
+			},
+			"request_id": "req_mock"
+		}
+	}
+}

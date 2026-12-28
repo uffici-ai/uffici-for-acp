@@ -9,18 +9,24 @@
  * the core's.
  */
 
-import type { Answer, Decision, FailureKind, NeutralRequest, OfferedTool } from "./core.ts";
+import {
+	type Answer,
+	type Decision,
+	type Dialect,
+	type FailureKind,
+	type NeutralRequest,
+	type OfferedTool,
+	UnreadableRequest,
+	type WireAnswer,
+} from "./core.ts";
+
+export { UnreadableRequest, type WireAnswer };
 
 /** The one path this dialect answers. */
 export const RESPONSES_PATH = "/v1/responses";
 
 /** A fixed creation time: the mock never reads a clock. */
 export const CREATED_AT = 1764892800;
-
-/** A request the dialect cannot read: answered with the API's error envelope. */
-export class UnreadableRequest extends Error {
-	override name = "UnreadableRequest";
-}
 
 type Json = Record<string, unknown>;
 
@@ -198,18 +204,6 @@ export function wantsStream(body: string): boolean {
 
 // ---------------------------------------------------------------------------
 // Rendering.
-
-/** What the server writes: a status, headers, and either a body or a list of events. */
-export interface WireAnswer {
-	readonly status: number;
-	readonly headers: Readonly<Record<string, string>>;
-	/** A whole body (JSON), or null for a stream. */
-	readonly body: string | null;
-	/** The server-sent events, in order, each a complete `event:`/`data:` block. */
-	readonly events: readonly string[];
-	/** A stream that ends with the connection closed and no completing event. */
-	readonly cut: boolean;
-}
 
 /** The API's error envelope, by failure (the reference's status and code for each). */
 const FAILURES: Readonly<
@@ -495,3 +489,6 @@ export function render(decision: Decision, model: string, stream: boolean): Wire
 		cut: false,
 	};
 }
+
+/** The dialect, as the server takes it. */
+export const responsesDialect: Dialect = { readRequest, wantsStream, render, notFound, badRequest };

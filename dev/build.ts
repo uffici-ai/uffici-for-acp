@@ -26,6 +26,7 @@ export const STEP_BUNDLES: Readonly<Record<string, string>> = {
 	"sandbox-check.js": "sandbox-check.ts",
 	"doctor.js": "doctor.ts",
 	"sign-in.js": "sign-in.ts",
+	"file-guard.js": "file-guard.ts",
 };
 
 /** The staged directory of `kind` under `out`. */
@@ -133,7 +134,9 @@ function escapeRegExp(text: string): string {
 /** A bundled package's declared licence, read from its own manifest in the first package that has it. */
 export function packageLicense(
 	name: string,
-	from: readonly string[] = ["core", "codex"].map((pkg) => join(ROOT, "packages", pkg)),
+	from: readonly string[] = ["core", "codex", "claude-code"].map((pkg) =>
+		join(ROOT, "packages", pkg),
+	),
 ): string {
 	for (const dir of from) {
 		const manifest = join(dir, "node_modules", name, "package.json");

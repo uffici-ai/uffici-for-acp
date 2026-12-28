@@ -15,6 +15,7 @@
 		"lint": "biome check .",
 		"build": "node dev/build.ts",
 		"test": "vitest run --coverage",
+		"test:sandbox": "vitest run --config vitest.sandbox.config.ts",
 		"mock": "pnpm --filter @uffici-for-acp/codex run mock",
 		"mock:smoke": "pnpm --filter @uffici-for-acp/codex run mock:smoke",
 		"probe": "node packages/codex/dev/contract.ts",

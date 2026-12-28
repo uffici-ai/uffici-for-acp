@@ -16,8 +16,8 @@ import {
 	type Instance,
 	type SandboxVerdict,
 } from "@uffici-for-acp/core";
+import { readSignInRecord, SignInTracker, writeSignInRecord } from "@uffici-for-acp/core/kit";
 import { describe, expect, it, onTestFinished } from "vitest";
-
 import { DEFAULT_MODEL_ID, FIXED_MODE } from "../src/config.ts";
 import {
 	codexDoctorLines,
@@ -30,7 +30,6 @@ import { CODEX_DOCTOR_LINES, createCodexPackage } from "../src/index.ts";
 import { POLICY_DIR } from "../src/policy.ts";
 import { SANDBOX_SENTENCES } from "../src/sandbox-check.ts";
 import { SETTINGS_DECLARATION } from "../src/settings.ts";
-import { readSignInRecord, SignInTracker, writeSignInRecord } from "../src/sign-in-state.ts";
 import { doctorMain } from "../src/steps/doctor.ts";
 import { CONFINING_PROGRAM, makeRig, type Rig, rigOptions } from "./support/plugin-dir.ts";
 

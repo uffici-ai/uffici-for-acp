@@ -19,8 +19,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { type HarnessSession, InstanceNotReady } from "@uffici-for-acp/core";
+import { findOnPath } from "@uffici-for-acp/core/kit";
 import { afterEach, describe, expect, it } from "vitest";
-
 import { FIXED_MODE } from "../src/config.ts";
 import {
 	DRIFT_FILE,
@@ -66,7 +66,6 @@ import {
 	npmArgs,
 	REGISTRY,
 } from "../src/steps/install.ts";
-import { findOnPath } from "../src/steps/path.ts";
 import { BWRAP_PROBE_ARGS, PREFLIGHT_EXIT, preflight } from "../src/steps/preflight.ts";
 import {
 	CHECK_CODEX_HOME_PREFIX,

@@ -8,8 +8,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { InstanceNotReady, type PermissionRequest, type TurnOutcome } from "@uffici-for-acp/core";
+import { SESSION_TITLE, setSessionTitle } from "@uffici-for-acp/core/kit";
 import { describe, expect, it } from "vitest";
-
 import { createActivityReader } from "../src/activity.ts";
 import {
 	type CodexSettings,
@@ -29,7 +29,6 @@ import {
 	EXTRA_STABLE_ACTION_FIELDS,
 	PERSISTING_OPTION_IDS,
 } from "../src/requests.ts";
-import { SESSION_TITLE, setSessionTitle } from "../src/title.ts";
 
 const FACTS = JSON.parse(
 	readFileSync(join(import.meta.dirname, "..", "dev", "probe-facts.json"), "utf8"),

@@ -14,13 +14,12 @@ import {
 	readInstanceReport,
 	type SandboxVerdict,
 } from "@uffici-for-acp/core";
-
+import { lastRecordedAnswer, runningDriftDoctorLine } from "@uffici-for-acp/core/kit";
 import { DEFAULT_MODEL_ID } from "./config.ts";
 import { homePaths, readRecordedDrift } from "./home.ts";
 import { MACHINE_POLICY_SENTENCE, machinePolicy } from "./policy.ts";
 import { ADAPTER_PACKAGE, installedVersion, lockedVersions, PROGRAM_PACKAGE } from "./program.ts";
 import { readSessionMode } from "./session-mode.ts";
-import { lastRecordedAnswer } from "./sign-in-state.ts";
 import { SANDBOX_CHECK_EXIT } from "./steps/sandbox-check.ts";
 
 /** What the lines read beyond the instance. */
@@ -42,12 +41,7 @@ const NEXT_SETUP = "run uffici setup again";
 export const LINUX_PREPARATION_POINTER =
 	"How to prepare Linux for it: https://github.com/uffici-ai/uffici-for-acp#prepare-the-sandbox-on-linux";
 
-/**
- * What a running drift kind means and what clears it (#3636): it was seen while the
- * instance ran, and the instance's next start writes its configuration again and clears it.
- */
-export const RUNNING_DRIFT_SENTENCE =
-	"recorded while the instance ran, against the configuration it was given; it clears when the instance next starts. If it is recorded again after that, send this output to Uffici.";
+export { RUNNING_DRIFT_SENTENCE } from "@uffici-for-acp/core/kit";
 
 /** The manifest's sentence for a step's exit code, read from the plugin's own manifest. */
 export function manifestFailureSentence(pluginDir: string, code: number): string | undefined {
@@ -196,17 +190,9 @@ export function codexDoctorLines(options: CodexDoctorOptions): readonly DoctorLi
 		{
 			id: "drift",
 			run: async (instance) => {
-				const recorded = readRecordedDrift(instance.dataDir);
-				if (recorded.length === 0) return { ok: true, text: "drift: none recorded" };
-				// #3636: what was found, when, and what clears it — `uffici setup` never does;
+				// #3636: what was found, when, and what clears it: `uffici setup` never does;
 				// the instance's next start lays the configuration out again and clears it.
-				const found = recorded
-					.map(
-						({ kind, count, firstSeen }) =>
-							`${kind} (${count === 1 ? "once" : `${count} times`}, first seen ${firstSeen.slice(0, 10)})`,
-					)
-					.join(", ");
-				return { ok: false, text: `drift: ${found} — ${RUNNING_DRIFT_SENTENCE}` };
+				return runningDriftDoctorLine(readRecordedDrift(instance.dataDir));
 			},
 		},
 		{

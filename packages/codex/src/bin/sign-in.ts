@@ -4,7 +4,7 @@
 // it. Node's own stdin stream is never opened, so the descriptor stays blocking.
 import { readSync } from "node:fs";
 
-import { readMenuLine } from "../menu-line.ts";
+import { readMenuLine } from "@uffici-for-acp/core/menu-line";
 import { pluginDirectory, programPath } from "../program.ts";
 import { signInStep } from "../sign-in.ts";
 

@@ -11,10 +11,9 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-
+import { readSignInRecord, writeSignInRecord } from "@uffici-for-acp/core/kit";
 import { homePaths, layoutHome } from "./home.ts";
 import { MACHINE_POLICY_SENTENCE, machinePolicy } from "./policy.ts";
-import { readSignInRecord, writeSignInRecord } from "./sign-in-state.ts";
 
 /** The step's exit codes: each has its sentence in the manifest's `signIn.failures`. */
 export const SIGN_IN_EXIT = { failed: 30, notByHand: 31, noTerminal: 32 } as const;

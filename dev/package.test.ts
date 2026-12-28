@@ -90,8 +90,9 @@ describe("the packaged release", () => {
 	afterAll(() => rmSync(release, { recursive: true, force: true }));
 
 	it("writes one archive per harness and the checksum list, nothing else", () => {
-		expect(files).toEqual([assetName("codex"), CHECKSUMS_FILE]);
+		expect(files).toEqual([assetName("codex"), assetName("claude-code"), CHECKSUMS_FILE]);
 		expect(assetName("codex")).toBe("uffici-for-acp-codex.tar.gz");
+		expect(assetName("claude-code")).toBe("uffici-for-acp-claude-code.tar.gz");
 	});
 
 	it("holds one top-level directory named for the asset, with exactly ASSET_ENTRIES in it", () => {
@@ -141,11 +142,14 @@ describe("the packaged release", () => {
 	});
 
 	it("lists each archive's sha256 in sha256sum's format", () => {
-		const archive = assetName("codex");
-		const sum = createHash("sha256")
-			.update(readFileSync(join(release, archive)))
-			.digest("hex");
-		expect(readFileSync(join(release, CHECKSUMS_FILE), "utf8")).toBe(`${sum}  ${archive}\n`);
+		const lines = ["codex", "claude-code"].map((kind) => {
+			const archive = assetName(kind);
+			const sum = createHash("sha256")
+				.update(readFileSync(join(release, archive)))
+				.digest("hex");
+			return `${sum}  ${archive}\n`;
+		});
+		expect(readFileSync(join(release, CHECKSUMS_FILE), "utf8")).toBe(lines.join(""));
 	});
 });
 

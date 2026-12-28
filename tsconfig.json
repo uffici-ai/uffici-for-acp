@@ -16,5 +16,12 @@
 		"noEmit": true,
 		"types": ["node"]
 	},
-	"include": ["packages/*/src", "packages/*/test", "packages/*/dev", "dev", "vitest.config.ts"]
+	"include": [
+		"packages/*/src",
+		"packages/*/test",
+		"packages/*/dev",
+		"dev",
+		"vitest.config.ts",
+		"vitest.sandbox.config.ts"
+	]
 }

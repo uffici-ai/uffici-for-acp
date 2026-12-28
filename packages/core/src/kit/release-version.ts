@@ -4,7 +4,7 @@
  * prerelease part of dot- or hyphen-separated alphanumeric identifiers (`-rc.1`,
  * `-dev.4`).
  *
- * This module imports nothing. `dev/package.ts` runs under plain `node` in the release
+ * One copy for every harness package. This module imports nothing. `dev/package.ts` runs under plain `node` in the release
  * workflow, whose type stripping refuses TypeScript-only syntax (a parameter property,
  * an enum) anywhere in the module graph it loads; a constant here keeps that graph to
  * this one file.

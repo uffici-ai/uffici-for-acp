@@ -23,6 +23,14 @@ import {
 import { dirname, join, sep } from "node:path";
 
 import { type AgentCommand, type Instance, InstanceNotReady } from "@uffici-for-acp/core";
+import {
+	DRIFT_FILE,
+	isDevelopmentPluginDir,
+	type RecordedDrift as KitRecordedDrift,
+	readRecordedDrift as readKitDrift,
+	recordRunningDrift as recordKitDrift,
+	releasedPluginVersion,
+} from "@uffici-for-acp/core/kit";
 import { UFFICI_TOOL_SERVER_NAME } from "@uffici-for-acp/core/tool-server-name";
 
 import {
@@ -47,9 +55,11 @@ import {
 	programDir,
 	programState,
 } from "./program.ts";
-import { RELEASE_VERSION_MAX, RELEASE_VERSION_PATTERN } from "./release-version.ts";
 import { CANARY_NAME } from "./sandbox-check.ts";
 import { configHash, configText, parseConfig } from "./toml.ts";
+
+/** The plugin directory's build, read by the core kit's one copy. */
+export { isDevelopmentPluginDir, releasedPluginVersion };
 
 /** The manifest's `instanceHome`: where the instance home sits inside the Uffici home. */
 export const INSTANCE_HOME_RELATIVE = "instances/codex";
@@ -62,7 +72,7 @@ export const NOTICE_FILE = "NOTICE.txt";
 /** In the data directory: the hash of the `config.toml` last written. */
 export const CONFIG_HASH_FILE = "config.hash";
 /** In the data directory: the drift raised while running, read at the next start. */
-export const DRIFT_FILE = "drift.json";
+export { DRIFT_FILE };
 /** The development model provider's id (#3289). */
 export const MOCK_PROVIDER_ID = "uffici-mock";
 
@@ -134,42 +144,6 @@ export function instancePlace(
 		// The companion's workspace, which may sit outside the Uffici home (UFFICI_WORKSPACE).
 		...(workspace === undefined || workspace === "" ? {} : { workspace }),
 	};
-}
-
-/** Whether the plugin directory is a development one: its manifest is the tracked `0.0.0`. */
-export function isDevelopmentPluginDir(pluginDir: string): boolean {
-	const manifest = join(pluginDir, "uffici-plugin.json");
-	if (!existsSync(manifest)) return false;
-	try {
-		return (JSON.parse(readFileSync(manifest, "utf8")) as { version?: string }).version === "0.0.0";
-	} catch {
-		// An unreadable manifest is not a development build's: the start reads as a release's.
-		return false;
-	}
-}
-
-const RELEASED_VERSION = new RegExp(`^${RELEASE_VERSION_PATTERN}$`);
-
-/**
- * The version a release stamped into the plugin directory's manifest, or undefined
- * for a development build (the tracked `0.0.0`), an absent or unreadable manifest, or
- * a value that is not a version. The hello reports it, so the companion and the
- * platform see which release is running rather than the source's placeholder.
- */
-export function releasedPluginVersion(pluginDir: string): string | undefined {
-	let version: unknown;
-	try {
-		version = (
-			JSON.parse(readFileSync(join(pluginDir, "uffici-plugin.json"), "utf8")) as {
-				version?: unknown;
-			}
-		).version;
-	} catch {
-		return undefined;
-	}
-	if (typeof version !== "string" || version === "0.0.0" || version.length > RELEASE_VERSION_MAX)
-		return undefined;
-	return RELEASED_VERSION.test(version) ? version : undefined;
 }
 
 /**
@@ -311,40 +285,16 @@ export function setAsideUnknown(
 }
 
 /** One running drift kind as `drift.json` keeps it. */
-export interface RecordedDrift {
-	readonly kind: DriftKind;
-	readonly firstSeen: string;
-	readonly count: number;
-}
+export type RecordedDrift = KitRecordedDrift<DriftKind>;
 
 /** The running drift `drift.json` holds; an unreadable file reads as none. */
 export function readRecordedDrift(dataDir: string): RecordedDrift[] {
-	const file = join(dataDir, DRIFT_FILE);
-	if (!existsSync(file)) return [];
-	try {
-		const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
-		if (!Array.isArray(parsed)) return [];
-		return parsed.filter(
-			(entry): entry is RecordedDrift =>
-				typeof entry === "object" &&
-				entry !== null &&
-				RUNNING_DRIFT_KINDS.includes((entry as RecordedDrift).kind),
-		);
-	} catch {
-		return [];
-	}
+	return readKitDrift(dataDir, RUNNING_DRIFT_KINDS);
 }
 
 /** Appends one running drift kind to `drift.json`: its kind, when first seen, a count; no text. */
 export function recordRunningDrift(dataDir: string, kind: DriftKind, now = new Date()): void {
-	if (!RUNNING_DRIFT_KINDS.includes(kind)) throw new Error(`${kind} is not raised while running`);
-	const recorded = readRecordedDrift(dataDir);
-	const existing = recorded.find((entry) => entry.kind === kind);
-	const next = existing
-		? recorded.map((entry) => (entry.kind === kind ? { ...entry, count: entry.count + 1 } : entry))
-		: [...recorded, { kind, firstSeen: now.toISOString(), count: 1 }];
-	mkdirSync(dataDir, { recursive: true });
-	writeFileSync(join(dataDir, DRIFT_FILE), `${JSON.stringify(next)}\n`, { mode: 0o600 });
+	recordKitDrift(dataDir, RUNNING_DRIFT_KINDS, kind, now);
 }
 
 /** Whether the home's tool-server entry is exactly the plugin's own. */

@@ -29,7 +29,7 @@ import { pathToFileURL } from "node:url";
 import {
 	RELEASE_VERSION_MAX,
 	RELEASE_VERSION_PATTERN,
-} from "../packages/codex/src/release-version.ts";
+} from "../packages/core/src/kit/release-version.ts";
 import { ASSET_ENTRIES } from "./asset-entries.ts";
 import { ROOT, stagedDir } from "./build.ts";
 

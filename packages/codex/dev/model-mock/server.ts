@@ -16,35 +16,31 @@ import { fileURLToPath } from "node:url";
 import {
 	configFromEnv,
 	type Decision,
+	type Dialect,
 	decide,
 	ERROR_CANARY,
 	type MockConfig,
 	MockStartError,
 	MockState,
 	type NeutralRequest,
-	unknownPathLine,
-} from "./core.ts";
-import type { WireAnswer } from "./responses.ts";
-import {
-	badRequest,
-	notFound,
-	readRequest,
-	render,
 	UnreadableRequest,
-	wantsStream,
-} from "./responses.ts";
+	unknownPathLine,
+	type WireAnswer,
+} from "./core.ts";
+import { responsesDialect } from "./responses.ts";
 
 /** This directory. */
 export const MOCK_DIR = dirname(fileURLToPath(import.meta.url));
 export const TOOL_SHAPES_PATH = join(MOCK_DIR, "tool-shapes.json");
 export const KNOWN_PATHS_PATH = join(MOCK_DIR, "known-paths.json");
 
-/** The dialects a known path can be answered by. */
-const DIALECTS = ["responses"] as const;
+/** This mock's dialects by name: a known path names the one that answers it. */
+const DIALECTS: Readonly<Record<string, Dialect>> = { responses: responsesDialect };
 
-interface KnownPath {
+export interface KnownPath {
 	readonly path: string;
-	readonly answer: (typeof DIALECTS)[number] | { readonly status: number; readonly body: unknown };
+	/** A dialect's name, or a fixed answer. */
+	readonly answer: string | { readonly status: number; readonly body: unknown };
 }
 
 /** The known paths, read from `known-paths.json`. */
@@ -61,6 +57,11 @@ export interface MockOptions {
 	/** Sees every request: for the smoke run, which reads what the program sent. */
 	readonly onRequest?: (method: string, path: string, body: string) => void;
 	readonly knownPaths?: readonly KnownPath[];
+	/**
+	 * The dialects a known path may name, by name; the first answers an unknown path.
+	 * This mock's own by default: another harness's entry passes its own.
+	 */
+	readonly dialects?: Readonly<Record<string, Dialect>>;
 	/**
 	 * Decides a request before the markers do, or returns null to leave it to them: the
 	 * contract probe's (#3290) way to send a free-form program the markers do not hold.
@@ -106,6 +107,14 @@ export function startMock(options: MockOptions): Promise<RunningMock> {
 	const { config } = options;
 	const log = options.log ?? ((line: string) => process.stdout.write(`${line}\n`));
 	const knownPaths = options.knownPaths ?? readKnownPaths();
+	const dialects = options.dialects ?? DIALECTS;
+	const fallback = Object.values(dialects)[0];
+	if (fallback === undefined) throw new MockStartError("model-mock: no dialect to answer with");
+	for (const entry of knownPaths) {
+		if (typeof entry.answer === "string" && dialects[entry.answer] === undefined) {
+			throw new MockStartError("model-mock: a known path names no dialect this mock has");
+		}
+	}
 	const state = new MockState();
 
 	const handle = async (request: IncomingMessage, response: ServerResponse) => {
@@ -116,7 +125,10 @@ export function startMock(options: MockOptions): Promise<RunningMock> {
 		const known = knownPaths.find((entry) => entry.path === `${method} ${path}`);
 		if (known === undefined) {
 			log(unknownPathLine(method, path));
-			send(response, notFound(`The model mock does not implement this path. ${ERROR_CANARY}`));
+			send(
+				response,
+				fallback.notFound(`The model mock does not implement this path. ${ERROR_CANARY}`),
+			);
 			return;
 		}
 		if (typeof known.answer !== "string") {
@@ -124,18 +136,22 @@ export function startMock(options: MockOptions): Promise<RunningMock> {
 			response.end(JSON.stringify(known.answer.body));
 			return;
 		}
-		let neutral: ReturnType<typeof readRequest>;
+		const dialect = dialects[known.answer] as Dialect;
+		let neutral: NeutralRequest;
 		try {
-			neutral = readRequest(body, request.headers.authorization !== undefined);
+			neutral = dialect.readRequest(body, authHeaderPresent(request));
 		} catch (error) {
 			if (!(error instanceof UnreadableRequest)) throw error;
 			log("unreadable_request=true");
-			send(response, badRequest(`The model mock could not read the request. ${ERROR_CANARY}`));
+			send(
+				response,
+				dialect.badRequest(`The model mock could not read the request. ${ERROR_CANARY}`),
+			);
 			return;
 		}
 		const decision = options.override?.(neutral, state) ?? decide(neutral, config, state);
 		log(decision.logLine);
-		const answer = render(decision, neutral.model, wantsStream(body));
+		const answer = dialect.render(decision, neutral.model, dialect.wantsStream(body));
 		if (decision.delayMs > 0) {
 			setTimeout(() => send(response, answer), decision.delayMs);
 		} else {
@@ -165,10 +181,19 @@ export function startMock(options: MockOptions): Promise<RunningMock> {
 	});
 }
 
-async function main(): Promise<void> {
+/** Whether the request carried a credential header: an `Authorization`, or an API key header. */
+function authHeaderPresent(request: IncomingMessage): boolean {
+	return request.headers.authorization !== undefined || request.headers["x-api-key"] !== undefined;
+}
+
+/** The entry: reads the configuration, starts the mock, prints its port. */
+export async function runMock(
+	shapesPath: string,
+	extra: Pick<MockOptions, "knownPaths" | "dialects"> = {},
+): Promise<void> {
 	let config: MockConfig;
 	try {
-		config = configFromEnv(process.env, TOOL_SHAPES_PATH);
+		config = configFromEnv(process.env, shapesPath);
 	} catch (error) {
 		if (error instanceof MockStartError) {
 			process.stderr.write(`${error.message}\n`);
@@ -177,10 +202,10 @@ async function main(): Promise<void> {
 		throw error;
 	}
 	const port = Number(process.env.MODEL_MOCK_PORT ?? "0");
-	const mock = await startMock({ config, port: Number.isInteger(port) ? port : 0 });
+	const mock = await startMock({ config, port: Number.isInteger(port) ? port : 0, ...extra });
 	process.stdout.write(`model-mock listening port=${mock.port}\n`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-	await main();
+	await runMock(TOOL_SHAPES_PATH);
 }

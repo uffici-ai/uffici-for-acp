@@ -1,6 +1,7 @@
 #!/bin/sh
 # Make a Linux machine able to start the command sandbox that the uffici-for-acp
-# plugin relies on (bubblewrap, in an unprivileged user namespace). Written for
+# plugin relies on (bubblewrap, in an unprivileged user namespace, and socat for the
+# Claude Agent). Written for
 # Ubuntu 24.04; on a system whose kernel does not restrict unprivileged user
 # namespaces through AppArmor (Debian 13, for one) only bubblewrap is needed.
 #
@@ -18,6 +19,7 @@ set -eu
 ROOT=${SANDBOX_TEST_ROOT:-}
 PROFILE=$ROOT/etc/apparmor.d/bwrap
 BWRAP=$ROOT/usr/bin/bwrap
+SOCAT=$ROOT/usr/bin/socat
 RESTRICT=$ROOT/proc/sys/kernel/apparmor_restrict_unprivileged_userns
 LOADED=$ROOT/sys/kernel/security/apparmor/profiles
 
@@ -67,9 +69,13 @@ if [ "$(id -u)" -ne 0 ]; then
 	exit 2
 fi
 
-# 1. bubblewrap from the distribution's own archive.
+# 1. bubblewrap from the distribution's own archive, and socat, which the Claude Agent's
+#    sandbox relays its traffic through (Codex does not use it).
 if [ ! -x "$BWRAP" ]; then
 	DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq bubblewrap >/dev/null
+fi
+if [ ! -x "$SOCAT" ]; then
+	DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq socat >/dev/null
 fi
 
 # 2. An AppArmor profile that allows /usr/bin/bwrap a user namespace, which Ubuntu

@@ -315,7 +315,7 @@ describe("a folder typed in another letter case (#3774)", () => {
 	it("🔴 is resolved by the native call alone, on every system (static)", () => {
 		for (const file of [
 			"../src/settings.ts",
-			"../src/log-rules.ts",
+			"../../core/src/kit/log-rules.ts",
 			"../../core/src/local-policy.ts",
 		]) {
 			const text = readFileSync(new URL(file, import.meta.url), "utf8");

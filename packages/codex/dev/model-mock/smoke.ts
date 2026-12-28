@@ -30,7 +30,13 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 
-import { configFromEnv, innerTools, PLAIN_ANSWER, type ToolShapes } from "./core.ts";
+import {
+	configFromEnv,
+	innerTools,
+	PLAIN_ANSWER,
+	type ProgramShapes,
+	programShapes,
+} from "./core.ts";
 import { readRequest } from "./responses.ts";
 import { KNOWN_PATHS_PATH, MOCK_DIR, startMock, TOOL_SHAPES_PATH } from "./server.ts";
 
@@ -146,7 +152,7 @@ async function waitFor(check: () => boolean, ms: number): Promise<boolean> {
 }
 
 /** The observed part of the tool shapes: what the program's first request offered. */
-function observedShapes(body: string, shapes: ToolShapes): Record<string, unknown> {
+function observedShapes(body: string, shapes: ProgramShapes): Record<string, unknown> {
 	const request = readRequest(body, false);
 	const program = request.offered.find(
 		(tool) => tool.namespace === shapes.program.namespace && tool.name === shapes.program.name,
@@ -252,7 +258,7 @@ async function main(): Promise<void> {
 		known.paths = knownPaths.map((path) => ({ path, answer: "responses" }));
 		writeFileSync(KNOWN_PATHS_PATH, `${JSON.stringify(known, null, "\t")}\n`);
 		const shapes = JSON.parse(readFileSync(TOOL_SHAPES_PATH, "utf8")) as Record<string, unknown>;
-		Object.assign(shapes, observedShapes(firstTurnBody, config.shapes));
+		Object.assign(shapes, observedShapes(firstTurnBody, programShapes(config.shapes)));
 		writeFileSync(TOOL_SHAPES_PATH, `${JSON.stringify(shapes, null, "\t")}\n`);
 		// The three files in this project's own format, by its own pinned formatter.
 		const biome = createRequire(join(dirname(dirname(dirname(MOCK_DIR))), "..", "package.json"));

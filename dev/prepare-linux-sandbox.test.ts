@@ -38,10 +38,11 @@ function machine({ restrict, apparmor }: Machine) {
 	const bin = join(root, "stand-ins");
 	const calls = join(root, "calls.log");
 	file(join(bin, "id"), "#!/bin/sh\necho 0\n", 0o755);
-	// apt-get installs bubblewrap: a bwrap that starts whatever it is asked.
+	// apt-get installs the package it is asked for: bubblewrap as a bwrap that starts whatever
+	// it is asked, socat as a socat.
 	file(
 		join(bin, "apt-get"),
-		`#!/bin/sh\necho "apt-get $*" >>"${calls}"\nmkdir -p "${root}/usr/bin"\nprintf '#!/bin/sh\\nexit 0\\n' >"${root}/usr/bin/bwrap"\nchmod 755 "${root}/usr/bin/bwrap"\n`,
+		`#!/bin/sh\necho "apt-get $*" >>"${calls}"\nmkdir -p "${root}/usr/bin"\nfor last; do :; done\nexe=$last; [ "$last" = bubblewrap ] && exe=bwrap\nprintf '#!/bin/sh\\nexit 0\\n' >"${root}/usr/bin/$exe"\nchmod 755 "${root}/usr/bin/$exe"\n`,
 		0o755,
 	);
 	if (apparmor) {
@@ -74,6 +75,8 @@ describe("prepare-linux-sandbox.sh", () => {
 		expect(result.stdout.trim()).toBe("can start");
 		expect(result.status).toBe(0);
 		expect(m.log()).toContain("apt-get install -y -qq bubblewrap");
+		// socat, which the Claude Agent's sandbox relays its traffic through.
+		expect(m.log()).toContain("apt-get install -y -qq socat");
 		expect(m.log()).not.toContain("apparmor_parser");
 		expect(existsSync(join(root, "etc/apparmor.d/bwrap"))).toBe(false);
 	});

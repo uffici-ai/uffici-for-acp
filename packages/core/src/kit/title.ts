@@ -3,7 +3,7 @@
  * before its first prompt, so the adapter never starts a title turn of its own.
  */
 
-import { type HarnessSession, InstanceNotReady } from "@uffici-for-acp/core";
+import { type HarnessSession, InstanceNotReady } from "../harness-package.ts";
 
 /** No conversation content, no id. */
 export const SESSION_TITLE = "Uffici conversation";

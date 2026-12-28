@@ -18,8 +18,8 @@ import {
 import { dirname, join } from "node:path";
 
 import { InstanceNotReady } from "@uffici-for-acp/core";
+import { PLUGIN_LOG_FILE, pluginRunOptions } from "@uffici-for-acp/core/kit";
 import { afterEach, describe, expect, it } from "vitest";
-
 import { buildInstanceConfig, DEFAULT_SETTINGS, FIXED_MODE } from "../src/config.ts";
 import { HOME_OWN_NAMES } from "../src/drift.ts";
 import { ADAPTER_ENV_NAMES } from "../src/env.ts";
@@ -41,7 +41,6 @@ import {
 	start,
 	ufficiHomeOf,
 } from "../src/home.ts";
-import { PLUGIN_LOG_FILE, pluginRunOptions } from "../src/local-logs.ts";
 import { MANAGED_PREFERENCE, POLICY_DIR } from "../src/policy.ts";
 import {
 	adapterEntry,

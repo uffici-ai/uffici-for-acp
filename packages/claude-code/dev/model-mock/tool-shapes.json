@@ -1,0 +1,52 @@
+{
+	"_source": "Written by hand from the request the pinned Claude program (2.1.355, through @agentclientprotocol/claude-agent-acp 0.120.1) sent to a MOCK on 2026-12-27, the session's tool list closed to Bash, Read, Write, Edit, Glob and Grep: each action is a top-level tool, and a command outside the sandbox is Bash's own dangerouslyDisableSandbox. Never from a recorded call to a real provider. The question tool is the program's own AskUserQuestion, offered only to a client that answers form elicitation; Uffici's uffici_ask is called first wherever it is offered.",
+	"direct": {
+		"command": {
+			"name": "Bash",
+			"arg": "command"
+		},
+		"read": {
+			"name": "Read",
+			"pathArg": "file_path"
+		},
+		"search": {
+			"name": "Grep",
+			"patternArg": "pattern",
+			"pathArg": "path"
+		},
+		"write": {
+			"name": "Write",
+			"pathArg": "file_path",
+			"contentArg": "content"
+		},
+		"escalationArgs": {
+			"dangerouslyDisableSandbox": true
+		}
+	},
+	"question": {
+		"namespace": null,
+		"name": "AskUserQuestion",
+		"args": {
+			"questions": [
+				{
+					"question": "Which board do you mean?",
+					"header": "Board",
+					"multiSelect": false,
+					"options": [
+						{
+							"label": "Uffici task board",
+							"description": "The board in Uffici."
+						},
+						{
+							"label": "Another app",
+							"description": "A board somewhere else."
+						}
+					]
+				}
+			]
+		}
+	},
+	"requestPermissions": null,
+	"shellNames": ["Bash"],
+	"webNames": ["WebSearch", "WebFetch", "web_search"]
+}

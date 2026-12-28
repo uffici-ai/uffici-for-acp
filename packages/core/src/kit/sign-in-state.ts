@@ -12,7 +12,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { SignInState } from "@uffici-for-acp/core";
+import type { SignInState } from "../harness-package.ts";
 import { writePrivateJson } from "./private-json.ts";
 
 /** The sign-in record in the data directory: whether a sign-in was ever seen, and when a step completed. */
