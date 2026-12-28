@@ -36,6 +36,14 @@ const object = (
 /** The tool an agent asks the person with (#3766); the platform hint names it. */
 export const ASK_TOOL = "uffici_ask";
 
+/**
+ * What a page an agent hands people must be: shown in a sandbox with no network, so everything it
+ * needs is inline. A verbatim copy of the platform's sentence, pinned from the platform's root;
+ * edit the platform's and mirror it.
+ */
+export const PAGE_FILE_GUIDANCE =
+	"A web page (.html, .htm) or an SVG image (.svg) up to 5 MiB is accepted, and people see it in a sandbox with no network: put every script, style, image and font inline (data: URLs, never a link to another site), and start a page with <meta charset=utf-8>.";
+
 /** The nine fixed tools, in the order they are presented. A tenth is a deliberate edit. */
 export const PLUGIN_TOOLS: readonly PresentedTool[] = Object.freeze(
 	[
@@ -109,8 +117,7 @@ export const PLUGIN_TOOLS: readonly PresentedTool[] = Object.freeze(
 		},
 		{
 			name: "uffici_upload",
-			description:
-				"Save a file from this conversation's working folder in this organization's Uffici Files, at a path you name. Replacing a file already there needs overwrite, and a person approves it first. Answers the saved path and the size.",
+			description: `Save a file from this conversation's working folder in this organization's Uffici Files, at a path you name. Replacing a file already there needs overwrite, and a person approves it first. Answers the saved path and the size. ${PAGE_FILE_GUIDANCE}`,
 			inputSchema: object(
 				{
 					path: { type: "string", description: "The file, relative to the working folder." },
@@ -122,8 +129,7 @@ export const PLUGIN_TOOLS: readonly PresentedTool[] = Object.freeze(
 		},
 		{
 			name: "uffici_attach",
-			description:
-				"Attach a file from this conversation's working folder to your reply in this Uffici conversation, so the people in it can open it — at most 20 to one reply. Answers the attachment and its size.",
+			description: `Attach a file from this conversation's working folder to your reply in this Uffici conversation, so the people in it can open it — at most 20 to one reply. Answers the attachment and its size. ${PAGE_FILE_GUIDANCE}`,
 			inputSchema: object(
 				{ path: { type: "string", description: "The file, relative to the working folder." } },
 				["path"],
