@@ -21,7 +21,13 @@ import {
 } from "@uffici-for-acp/core";
 import { credentialStoreLogRules, SignInTracker, setSessionTitle } from "@uffici-for-acp/core/kit";
 import { createActivityReader } from "./activity.ts";
-import { type ClaudeSettings, claudeSettings, DEFAULT_SETTINGS, withheldFor } from "./config.ts";
+import {
+	type ClaudeSettings,
+	claudeSettings,
+	DEFAULT_SETTINGS,
+	withheldFor,
+	withMachineOptions,
+} from "./config.ts";
 import { claudeDoctorLines } from "./doctor.ts";
 import { classifyFailure } from "./failures.ts";
 import { prepareFolder, RESERVED_FOLDER_NAMES } from "./folder.ts";
@@ -104,7 +110,7 @@ export function createClaudePackage(options: HomeOptions & { readonly now?: () =
 			settings: Settings,
 		) => {
 			const command = await start(instance, env, settings, options);
-			inForce = claudeSettings(settings);
+			inForce = withMachineOptions(claudeSettings(settings), options.env);
 			alignment = undefined;
 			served = instance;
 			return command;

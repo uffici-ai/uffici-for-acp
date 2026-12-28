@@ -18,6 +18,7 @@ import {
 	hasKeyFile,
 	hasPlanLogin,
 	homePaths,
+	planByMachine,
 	planSignOutFailed,
 	readRecordedDrift,
 	signInMethodOf,
@@ -73,7 +74,9 @@ export function claudeDoctorLines(options: ClaudeDoctorOptions): readonly Doctor
 					if (!hasPlanLogin(instance)) {
 						return {
 							ok: false,
-							text: "sign-in: the agent's Sign-in setting is Claude plan and the plan is not signed in. Run uffici sign-in",
+							text: planByMachine(instance)
+								? "sign-in: this machine was set up to sign in with a Claude plan and the plan is not signed in. Run uffici sign-in"
+								: "sign-in: the agent's Sign-in setting is Claude plan and the plan is not signed in. Run uffici sign-in",
 						};
 					}
 					return state === "not_signed_in"

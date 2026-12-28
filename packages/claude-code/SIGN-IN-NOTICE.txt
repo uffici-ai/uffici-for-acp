@@ -1,5 +1,5 @@
 This step signs the agent in with an Anthropic API key, created in the Claude Console.
 The key you paste goes from this terminal straight into a file only the program reads; no Uffici program reads it.
-A Claude plan's sign-in is offered only where an agent manager chose it in Uffici after a warning: Anthropic does not allow products like Uffici to offer it without its approval, and may limit or block the account.
+Uffici does not offer a Claude plan's sign-in to its customers: Anthropic does not allow products like Uffici to offer it without its approval, and may limit or block the account.
 What the agent uses is billed to the key's organization, under Anthropic's Commercial Terms.
 An agent that answers a channel sends its correspondents' messages to the account the key belongs to.

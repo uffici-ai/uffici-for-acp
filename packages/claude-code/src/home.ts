@@ -44,6 +44,7 @@ import {
 	InvalidSettings,
 	SIGN_IN_VALUES,
 	type SignInMethod,
+	withMachineOptions,
 } from "./config.ts";
 import { adapterEnv, DEV_MODEL_VARIABLE } from "./env.ts";
 import { MACHINE_POLICY_SENTENCE, machinePolicy } from "./policy.ts";
@@ -88,6 +89,13 @@ export const PLAN_LOGIN_NAMES: readonly string[] = [".credentials.json", ".claud
 /** The instance's sign-in method in force, written with the settings: `apiKey` or `claudePlan`. */
 export const SIGN_IN_METHOD_FILE = "sign-in-method";
 
+/**
+ * Written by a start whose plan sign-in the MACHINE's plan option put in force over the
+ * agent's own setting, removed by every other start: the sign-in step and the doctor tell
+ * the two apart, and once the option is gone the agent's own setting decides again.
+ */
+export const PLAN_BY_MACHINE_FILE = "plan-by-machine";
+
 /** Written by a plan sign-in that the program reported signed in. */
 export const PLAN_SIGNED_IN_FILE = "plan-signed-in";
 /** Left when the program's `auth logout` failed as the Sign-in setting left the plan. */
@@ -127,7 +135,7 @@ export interface HomeOptions {
 	readonly pluginDir: string;
 	readonly system?: NodeJS.Platform | undefined;
 	readonly arch?: string | undefined;
-	/** The plugin's own environment, read for the development seam alone. */
+	/** The plugin's own environment, read for the development seam and the machine's plugin options. */
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	/** Where machine policy is looked for; `/` on a machine. */
 	readonly policyRoot?: string;
@@ -147,6 +155,7 @@ export interface HomePaths {
 	readonly signInMethod: string;
 	readonly planSignedIn: string;
 	readonly planSignOutFailed: string;
+	readonly planByMachine: string;
 }
 
 export function homePaths(instance: Pick<Instance, "home" | "dataDir">): HomePaths {
@@ -161,6 +170,7 @@ export function homePaths(instance: Pick<Instance, "home" | "dataDir">): HomePat
 		signInMethod: join(instance.home, SIGN_IN_METHOD_FILE),
 		planSignedIn: join(instance.home, PLAN_SIGNED_IN_FILE),
 		planSignOutFailed: join(instance.home, PLAN_SIGN_OUT_FAILED_FILE),
+		planByMachine: join(instance.home, PLAN_BY_MACHINE_FILE),
 	};
 }
 
@@ -359,8 +369,11 @@ export async function start(
 ): Promise<AgentCommand> {
 	await unrepairable(options);
 	let claude: ClaudeSettings;
+	let byMachine: boolean;
 	try {
-		claude = claudeSettings(settings);
+		const own = claudeSettings(settings);
+		claude = withMachineOptions(own, options.env);
+		byMachine = claude.signIn !== own.signIn;
 	} catch (thrown) {
 		if (thrown instanceof InvalidSettings) throw new InstanceNotReady("drift", thrown.message);
 		throw thrown;
@@ -372,6 +385,8 @@ export async function start(
 	rmSync(join(instance.dataDir, DRIFT_FILE), { force: true });
 	clearProgramState(instance, claude.signIn === "claudePlan", true);
 	writeSettings(paths, claude, instanceSystem(options.system), guardOf(options));
+	if (byMachine) writeFileSync(paths.planByMachine, "", { mode: 0o600 });
+	else rmSync(paths.planByMachine, { force: true });
 	const seam = devModelSeam(options.env ?? {}, options.pluginDir);
 	return {
 		command: options.node ?? process.execPath,
@@ -499,6 +514,7 @@ export async function endPlanLogin(
 	// The plan is no longer this home's sign-in: the next start must not sign it out again
 	// (an exit 0 with nothing left would erase the record). `start` writes the method anew.
 	rmSync(paths.signInMethod, { force: true });
+	rmSync(paths.planByMachine, { force: true });
 }
 
 /** The instance's clear, the plan signed out first where it is or was the sign-in. */
@@ -510,6 +526,11 @@ export async function signOutAndClear(
 		await endPlanLogin(instance, options);
 	}
 	clearInstance(instance);
+}
+
+/** Whether the plan in force came from the machine's plan option, not the agent's setting. */
+export function planByMachine(instance: Pick<Instance, "home" | "dataDir">): boolean {
+	return existsSync(homePaths(instance).planByMachine);
 }
 
 /** Whether the last move away from the plan could not sign it out. */

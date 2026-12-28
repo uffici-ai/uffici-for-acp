@@ -20,11 +20,14 @@ import { fileURLToPath } from "node:url";
 import { readSignInRecord } from "@uffici-for-acp/core/kit";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { CLAUDE_PLAN_OPTION, PLUGIN_OPTIONS_ENV } from "../src/config.ts";
 import { hasPlanLogin, homePaths, layoutHome } from "../src/home.ts";
 import { MACHINE_POLICY_SENTENCE } from "../src/policy.ts";
 import {
 	type InheritingSpawn,
 	inheritingSpawn,
+	MACHINE_PLAN_MENU_LINES,
+	MACHINE_PLAN_WARNING_LINES,
 	MENU_LINES,
 	PASTE_LINE,
 	PLAN_CONFIRM_WORD,
@@ -304,6 +307,61 @@ describe("the plan's sign-in", () => {
 		expect(existsSync(paths.apiKeyFile)).toBe(false);
 		expect(readSignInRecord(instance.dataDir).signInCompletedAt).toBe("2026-12-27T15:00:00.000Z");
 		expect(io.closed).toBe(true);
+	});
+
+	it("🔴 on a machine set up with the plan option, offers the plan behind its warning whatever the setting", async () => {
+		const { env, instance } = planHome();
+		// The agent's own setting is the key: the machine's option decides.
+		writeFileSync(homePaths(instance).signInMethod, "apiKey\n");
+		const io = terminal(["1", PLAN_CONFIRM_WORD]);
+		const calls: string[][] = [];
+		expect(
+			await planStep(
+				{ ...env, [PLUGIN_OPTIONS_ENV]: `x,${CLAUDE_PLAN_OPTION}` },
+				io,
+				async () => 0,
+				true,
+				calls,
+			),
+		).toBe(0);
+		expect(io.lines.slice(0, MACHINE_PLAN_MENU_LINES.length)).toEqual([...MACHINE_PLAN_MENU_LINES]);
+		expect(MACHINE_PLAN_MENU_LINES[1]).toContain("recommended");
+		const warning = io.lines.indexOf(MACHINE_PLAN_WARNING_LINES[0]);
+		expect(warning).toBeGreaterThan(0);
+		expect(io.lines.slice(warning, warning + MACHINE_PLAN_WARNING_LINES.length)).toEqual([
+			...MACHINE_PLAN_WARNING_LINES,
+		]);
+		expect(MACHINE_PLAN_WARNING_LINES.slice(0, -1)).toEqual(PLAN_WARNING_LINES.slice(0, -1));
+		expect(calls.map((call) => call.slice(1, 4))).toEqual([["auth", "login", "--claudeai"]]);
+		expect(hasPlanLogin(instance)).toBe(true);
+		// Without its yes, nothing runs.
+		const quiet: string[][] = [];
+		await planStep(
+			{ ...env, [PLUGIN_OPTIONS_ENV]: CLAUDE_PLAN_OPTION },
+			terminal(["1", "no"]),
+			async () => 0,
+			true,
+			quiet,
+		);
+		expect(quiet).toEqual([]);
+	});
+
+	it("🔴 offers the key again once the machine's option is gone, before the next start", async () => {
+		const { env, instance } = planHome();
+		writeFileSync(homePaths(instance).planByMachine, "");
+		const io = terminal(["3"]);
+		expect(await step(env, io)).toBe(SIGN_IN_EXIT.noTerminal);
+		expect(io.lines.slice(0, MENU_LINES.length)).toEqual([...MENU_LINES]);
+		expect(io.lines.join("\n")).not.toContain("Claude plan");
+	});
+
+	it("reads only the plan option's own word from the machine's options", async () => {
+		const { env } = scratch();
+		const io = terminal(["3"]);
+		expect(await step({ ...env, [PLUGIN_OPTIONS_ENV]: "claude-plans,plan" }, io)).toBe(
+			SIGN_IN_EXIT.noTerminal,
+		);
+		expect(io.lines.join("\n")).not.toContain("Claude plan");
 	});
 
 	it("runs no login unless the person types yes", async () => {

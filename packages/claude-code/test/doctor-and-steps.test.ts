@@ -125,7 +125,10 @@ describe("the doctor", () => {
 		writeFileSync(paths.signInMethod, "claudePlan\n");
 		let got = await lines(r);
 		expect(got.sign_in?.ok).toBe(false);
-		expect(got.sign_in?.text).toContain("the plan is not signed in");
+		expect(got.sign_in?.text).toContain("the agent's Sign-in setting is Claude plan");
+		writeFileSync(paths.planByMachine, "");
+		got = await lines(r);
+		expect(got.sign_in?.text).toContain("this machine was set up to sign in with a Claude plan");
 		writeFileSync(paths.planSignedIn, "");
 		got = await lines(r);
 		expect(got.sign_in).toEqual({ ok: true, text: "sign-in: signed in with a Claude plan" });

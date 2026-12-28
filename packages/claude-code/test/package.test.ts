@@ -7,6 +7,7 @@ import { InstanceNotReady } from "@uffici-for-acp/core";
 import { CREDENTIAL_PATH_MARK, EMAIL_MARK } from "@uffici-for-acp/core/kit";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { CLAUDE_PLAN_OPTION, PLUGIN_OPTIONS_ENV } from "../src/config.ts";
 import { prepareFolder } from "../src/folder.ts";
 import { homePaths, layoutHome, readRecordedDrift, recordRunningDrift } from "../src/home.ts";
 import {
@@ -120,6 +121,23 @@ describe("the harness package", () => {
 		await pkg.start(rig.instance, {}, {});
 		expect(readRecordedDrift(rig.instance.dataDir)).toEqual([]);
 		expect(() => recordRunningDrift(rig?.instance.dataDir ?? "", "settings_hash")).toThrow();
+	});
+
+	it("🔴 puts the machine's plan option in force: reported, and the plan's login kept by a session's removal", async () => {
+		rig = await makeRig();
+		const pkg = createClaudePackage({
+			pluginDir: rig.pluginDir,
+			node: process.execPath,
+			policyRoot: join(rig.root, "none"),
+			env: { [PLUGIN_OPTIONS_ENV]: CLAUDE_PLAN_OPTION },
+		});
+		await pkg.layoutHome(rig.instance);
+		await pkg.start(rig.instance, {}, { signIn: "apiKey" });
+		expect(pkg.settingsInForce(rig.instance).keys.signIn?.value).toBe("claudePlan");
+		const login = join(homePaths(rig.instance).claudeHome, ".credentials.json");
+		writeFileSync(login, "{}");
+		expect(await pkg.removeSession("s", rig.instance)).toBe("store");
+		expect(existsSync(login)).toBe(true);
 	});
 
 	it("reads sign-in from the key file and from what the turns answered", async () => {

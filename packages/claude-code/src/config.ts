@@ -29,6 +29,33 @@ export const WEB_SEARCH_VALUES = ["uffici", "none"] as const;
 export const SIGN_IN_VALUES = ["apiKey", "claudePlan"] as const;
 export type SignInMethod = (typeof SIGN_IN_VALUES)[number];
 
+/** The machine's plugin options, as the companion passes them to every step: comma-separated words. */
+export const PLUGIN_OPTIONS_ENV = "UFFICI_PLUGIN_OPTIONS";
+
+/**
+ * 🔴 The plugin option that makes this machine's instance sign in with a Claude plan,
+ * whatever the agent's `signIn` setting says: given at setup with `--plugin-option`, for
+ * testing. The sign-in still shows the warning and asks the person to type yes.
+ */
+export const CLAUDE_PLAN_OPTION = "claude-plan";
+
+/** Whether the machine's plugin options ask for a Claude plan's sign-in. */
+export function machineAsksPlan(
+	env: Readonly<Record<string, string | undefined>> | undefined,
+): boolean {
+	return (env?.[PLUGIN_OPTIONS_ENV] ?? "")
+		.split(",")
+		.some((word) => word.trim() === CLAUDE_PLAN_OPTION);
+}
+
+/** The settings in force on this machine: the agent's block, the plan option over its `signIn`. */
+export function withMachineOptions(
+	settings: ClaudeSettings,
+	env: Readonly<Record<string, string | undefined>> | undefined,
+): ClaudeSettings {
+	return machineAsksPlan(env) ? { ...settings, signIn: "claudePlan" } : settings;
+}
+
 export interface ClaudeSettings {
 	readonly model: string;
 	readonly reasoningEffort: string;

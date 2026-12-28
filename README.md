@@ -68,9 +68,9 @@ it for their own work. Every command runs in Claude Code's own sandbox, confined
 agent's working folder with no network; the program's file tools are held to the same
 folder by a hook the plugin installs, and the plugin declines any permission request that
 still arrives. The instance signs in with an Anthropic API key, written by `uffici sign-in`
-into the instance's home and read by the program alone, never by Uffici. A Claude plan's
-own login exists only where Uffici turned it on for an organization, behind a warning:
-Anthropic does not allow a third party to offer it without its approval. On Linux the
+into the instance's home and read by the program alone, never by Uffici. Uffici does not
+offer a Claude plan's own login to its customers: Anthropic does not allow a third party
+to offer it without its approval. On Linux the
 sandbox needs `bubblewrap` and `socat`, which
 [prepare the sandbox](#prepare-the-sandbox-on-linux) installs.
 

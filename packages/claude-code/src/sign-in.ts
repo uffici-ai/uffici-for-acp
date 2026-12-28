@@ -10,13 +10,22 @@
  * accepted the warning: Anthropic does not allow a third party to offer it without its
  * approval. It runs the program's own `auth login` at the person's terminal; the program
  * keeps the token, and no Uffici process reads it. The warning is shown again here, and
- * the person types yes.
+ * the person types yes. The machine's plan option (`CLAUDE_PLAN_OPTION`, given at setup for
+ * testing) offers it the same way, whatever the agent's setting.
  */
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, rmSync, writeFileSync } from "node:fs";
 import { readSignInRecord, writeSignInRecord } from "@uffici-for-acp/core/kit";
-import { hasPlanLogin, homePaths, layoutHome, programAuthEnv, signInMethodOf } from "./home.ts";
+import { machineAsksPlan } from "./config.ts";
+import {
+	hasPlanLogin,
+	homePaths,
+	layoutHome,
+	planByMachine,
+	programAuthEnv,
+	signInMethodOf,
+} from "./home.ts";
 import { MACHINE_POLICY_SENTENCE, machinePolicy } from "./policy.ts";
 import { programPath } from "./program.ts";
 
@@ -59,12 +68,27 @@ export const PLAN_MENU_LINES = [
 	"  2. Skip for now",
 ] as const;
 
+/** The menu when this machine was set up with the plan option: the agent's setting does not decide. */
+export const MACHINE_PLAN_MENU_LINES = [
+	"This machine was set up to sign this agent in with a Claude plan.",
+	"To use an Anthropic API key instead (recommended), run the uffici setup command this machine was set up with again, adding --plugin-option none, then run uffici sign-in again.",
+	"How should this agent sign in?",
+	"  1. A Claude plan, through the coding agent's own login (read the warning first)",
+	"  2. Skip for now",
+] as const;
+
 /** 🔴 The warning a plan's sign-in is shown with, in the portal's words. */
 export const PLAN_WARNING_LINES = [
 	"Warning: a Claude plan is not the supported way to sign this agent in.",
 	"Anthropic does not allow products like Uffici to offer sign-in with a Claude plan without its approval, and Uffici does not have that approval.",
 	"Anthropic may limit or block the Claude account you sign in with here. Use it only to test.",
 	"An Anthropic API key is the supported way: set this agent's Sign-in to API key in Uffici, then run uffici sign-in again.",
+] as const;
+
+/** 🔴 The same warning on a machine set up with the plan option: its last line says how to leave it. */
+export const MACHINE_PLAN_WARNING_LINES = [
+	...PLAN_WARNING_LINES.slice(0, -1),
+	"An Anthropic API key is the supported way: run the uffici setup command this machine was set up with again, adding --plugin-option none, then run uffici sign-in again.",
 ] as const;
 
 /** The answer a plan's sign-in needs, typed in full. */
@@ -200,8 +224,13 @@ export async function signInStep(options: SignInOptions): Promise<number> {
 			return SIGN_IN_EXIT.failed;
 		}
 	}
-	const plan = signInMethodOf(instance) === "claudePlan";
-	for (const line of plan ? PLAN_MENU_LINES : MENU_LINES) io.write(line);
+	const machinePlan = machineAsksPlan(env);
+	// A plan the machine's option put in force is not the agent's: once the option is gone,
+	// the agent's own setting (the key) decides, before the next start rewrites the method.
+	const plan =
+		machinePlan || (signInMethodOf(instance) === "claudePlan" && !planByMachine(instance));
+	const menu = machinePlan ? MACHINE_PLAN_MENU_LINES : plan ? PLAN_MENU_LINES : MENU_LINES;
+	for (const line of menu) io.write(line);
 	let answer = await io.ask("Choose a number: ");
 	let choice = answer === null ? undefined : choose(answer, plan);
 	while (answer !== null && choice === undefined) {
@@ -213,7 +242,8 @@ export async function signInStep(options: SignInOptions): Promise<number> {
 		return SIGN_IN_EXIT.noTerminal;
 	}
 	if (choice === "plan") {
-		for (const line of PLAN_WARNING_LINES) io.write(line);
+		for (const line of machinePlan ? MACHINE_PLAN_WARNING_LINES : PLAN_WARNING_LINES)
+			io.write(line);
 		const confirm = await io.ask(
 			`Type ${PLAN_CONFIRM_WORD} to sign in with a Claude plan anyway: `,
 		);

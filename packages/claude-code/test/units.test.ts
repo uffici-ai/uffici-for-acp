@@ -9,11 +9,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createActivityReader, UFFICI_TOOL_PREFIX } from "../src/activity.ts";
 import {
 	buildSettingsFile,
+	CLAUDE_PLAN_OPTION,
 	claudeSettings,
 	DEFAULT_SETTINGS,
 	fileGuardCommand,
 	InvalidSettings,
+	machineAsksPlan,
+	PLUGIN_OPTIONS_ENV,
 	withheldFor,
+	withMachineOptions,
 } from "../src/config.ts";
 import { adapterEnv, DEV_MODEL_VARIABLE, MAX_RETRIES } from "../src/env.ts";
 import { classifyFailure } from "../src/failures.ts";
@@ -29,6 +33,7 @@ import {
 	instanceSystem,
 	layoutHome,
 	PLAN_LOGIN_NAMES,
+	planByMachine,
 	planSignOutFailed,
 	programLogout,
 	releasedPluginVersion,
@@ -71,6 +76,20 @@ describe("the settings", () => {
 		expect(() => claudeSettings({ signIn: "bedrock" })).toThrow(/signIn/);
 		expect(() => claudeSettings({ model: "gpt" })).toThrow(InvalidSettings);
 		expect(() => claudeSettings({ reasoningEffort: 3 })).toThrow(/reasoningEffort/);
+	});
+
+	it("🔴 take the machine's plan option over the agent's sign-in, and nothing else from its options", () => {
+		const plan = { [PLUGIN_OPTIONS_ENV]: `other,${CLAUDE_PLAN_OPTION}` };
+		expect(withMachineOptions(DEFAULT_SETTINGS, plan)).toEqual({
+			...DEFAULT_SETTINGS,
+			signIn: "claudePlan",
+		});
+		expect(withMachineOptions(DEFAULT_SETTINGS, {})).toBe(DEFAULT_SETTINGS);
+		expect(withMachineOptions(DEFAULT_SETTINGS, undefined)).toBe(DEFAULT_SETTINGS);
+		expect(withMachineOptions(DEFAULT_SETTINGS, { [PLUGIN_OPTIONS_ENV]: "claude-plans" })).toBe(
+			DEFAULT_SETTINGS,
+		);
+		expect(machineAsksPlan({ [PLUGIN_OPTIONS_ENV]: CLAUDE_PLAN_OPTION })).toBe(true);
 	});
 
 	it("withhold Uffici's web search only when it is off, and say so in the hint", () => {
@@ -462,6 +481,29 @@ describe("the instance home", () => {
 		expect(signInMethodOf(rig.instance)).toBe("apiKey");
 		rmSync(paths.signInMethod);
 		expect(signInMethodOf(rig.instance)).toBe("apiKey");
+	});
+
+	it("🔴 puts the plan's sign-in in force on a machine set up with the plan option", async () => {
+		rig = await makeRig();
+		layoutHome(rig.instance, options(rig));
+		await start(
+			rig.instance,
+			{},
+			{ signIn: "apiKey" },
+			options(rig, { env: { [PLUGIN_OPTIONS_ENV]: CLAUDE_PLAN_OPTION } }),
+		);
+		expect(signInMethodOf(rig.instance)).toBe("claudePlan");
+		expect(planByMachine(rig.instance)).toBe(true);
+		await start(
+			rig.instance,
+			{},
+			{ signIn: "claudePlan" },
+			options(rig, { env: { [PLUGIN_OPTIONS_ENV]: CLAUDE_PLAN_OPTION } }),
+		);
+		expect(planByMachine(rig.instance)).toBe(false);
+		await start(rig.instance, {}, { signIn: "apiKey" }, options(rig, { env: {} }));
+		expect(signInMethodOf(rig.instance)).toBe("apiKey");
+		expect(planByMachine(rig.instance)).toBe(false);
 	});
 
 	it("🔴 records a plan sign-out that failed, and clears the record on the next good one", async () => {
