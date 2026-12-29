@@ -13,6 +13,7 @@ import {
 	PLUGIN_TOOLS,
 	pluginToolHandler,
 	registerPluginTool,
+	UPLOAD_PLACE_GUIDANCE,
 } from "../src/tools/plugin-tools.ts";
 import {
 	CALL_DEADLINE_MS,
@@ -114,6 +115,11 @@ describe("PLUGIN_TOOLS", () => {
 			expect(t.description).toMatch(/Uffici/);
 			expect(t.inputSchema.type).toBe("object");
 		}
+	});
+
+	it("🔴 the upload says where people find what it saved: a folder in Files, or the conversation", () => {
+		const upload = PLUGIN_TOOLS.find((t) => t.name === "uffici_upload");
+		expect(upload?.description).toContain(UPLOAD_PLACE_GUIDANCE);
 	});
 
 	it("takes a handler only for one of its own names, and restores the one replaced", async () => {

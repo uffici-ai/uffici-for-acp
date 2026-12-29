@@ -367,6 +367,18 @@ describe("the plan's sign-in", () => {
 		expect(io.lines.slice(0, MENU_LINES.length)).toEqual([...MENU_LINES]);
 	});
 
+	it("🔴 lays a home with no settings file out as the machine's plan, from the step's own environment", async () => {
+		const { env } = scratch();
+		const instance = {
+			home: env[STEP_ENV.instanceHome] as string,
+			dataDir: env[STEP_ENV.dataDir] as string,
+		};
+		expect(existsSync(homePaths(instance).settingsFile)).toBe(false);
+		await step({ ...env, [PLUGIN_OPTIONS_ENV]: CLAUDE_PLAN_OPTION }, terminal(["3"]));
+		expect(readFileSync(homePaths(instance).signInMethod, "utf8").trim()).toBe("claudePlan");
+		expect(existsSync(homePaths(instance).planByMachine)).toBe(true);
+	});
+
 	it("reads only the plan option's own word from the machine's options", async () => {
 		const { env } = scratch();
 		const io = terminal(["3"]);

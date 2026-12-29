@@ -640,7 +640,7 @@ describe("fallbacks (requirement 11)", () => {
 		const line = approvalsLine(DECLARATION);
 		expect(await line.run(instance)).toEqual({
 			ok: true,
-			text: "approvals: never (nobody is asked)",
+			text: "approvals: never (nobody is asked before the harness runs its own commands; Uffici's tools still ask as each is set)",
 		});
 		write(
 			join(dataDir, "settings.json"),

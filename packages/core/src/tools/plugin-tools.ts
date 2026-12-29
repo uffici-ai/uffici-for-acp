@@ -14,6 +14,14 @@ import { INSTRUCTIONS } from "../call-instructions.ts";
 import type { CallAnswer } from "../wire/client.ts";
 import type { PresentedTool, ToolAnswer } from "./transport.ts";
 
+/**
+ * Where an upload is seen: a person finds a folder's files on the Files page and a
+ * conversation's own files in that conversation, so the agent tells them which it used. The
+ * Hermes plugin carries the same sentence, pinned from the repository root.
+ */
+export const UPLOAD_PLACE_GUIDANCE =
+	"People find a folder's files on the Files page; a path under conversations/ is a conversation's own files, which people see in that conversation and not on the Files page (copy one into a folder to show it there). Tell the person which of the two you saved it in.";
+
 /** The longest a fixed tool's description may be. */
 export const PLUGIN_TOOL_DESCRIPTION_MAX_CHARS = 1_024;
 
@@ -117,7 +125,7 @@ export const PLUGIN_TOOLS: readonly PresentedTool[] = Object.freeze(
 		},
 		{
 			name: "uffici_upload",
-			description: `Save a file from this conversation's working folder in this organization's Uffici Files, at a path you name. Replacing a file already there needs overwrite, and a person approves it first. Answers the saved path and the size. ${PAGE_FILE_GUIDANCE}`,
+			description: `Save a file from this conversation's working folder in this organization's Uffici Files, at a path you name. Replacing a file already there needs overwrite, and a person approves it first. Answers the saved path and the size. ${UPLOAD_PLACE_GUIDANCE} ${PAGE_FILE_GUIDANCE}`,
 			inputSchema: object(
 				{
 					path: { type: "string", description: "The file, relative to the working folder." },

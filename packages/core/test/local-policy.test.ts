@@ -254,7 +254,7 @@ describe("the doctor", () => {
 			"loosened from the agent's page: folders 1 folder",
 		);
 		expect((await approvalsLine(DECLARATION).run(instance())).text).toBe(
-			"approvals: never (nobody is asked)",
+			"approvals: never (nobody is asked before the harness runs its own commands; Uffici's tools still ask as each is set)",
 		);
 	});
 

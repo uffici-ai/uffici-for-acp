@@ -349,7 +349,11 @@ export function approvalsLine(declaration: readonly SettingDeclaration[]): Docto
 				? validateSettings(declaration, kept?.settings ?? {}, readLocalPolicy(instance.dataDir))
 						.settings.approvals
 				: undefined;
-			if (setting !== "ask") return { ok: true, text: "approvals: never (nobody is asked)" };
+			if (setting !== "ask")
+				return {
+					ok: true,
+					text: "approvals: never (nobody is asked before the harness runs its own commands; Uffici's tools still ask as each is set)",
+				};
 			switch (readAvailability(instance.dataDir)) {
 				case "companion":
 					return { ok: false, text: "approvals: need a newer companion (run `uffici upgrade`)" };
