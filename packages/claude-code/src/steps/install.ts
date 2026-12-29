@@ -102,7 +102,8 @@ export async function install(options: InstallOptions): Promise<number> {
 	writeFileSync(join(options.pluginDir, PROGRAM_HASH_FILE), `${await hashFile(program)}\n`);
 	layoutHome(
 		{ home: options.instanceHome, dataDir: options.dataDir },
-		{ pluginDir: options.pluginDir, system: options.system, arch: options.arch },
+		// The environment carries the machine's plugin options: a plan machine's home names the plan.
+		{ pluginDir: options.pluginDir, system: options.system, arch: options.arch, env },
 	);
 	return 0;
 }

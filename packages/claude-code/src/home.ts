@@ -248,7 +248,10 @@ export function writeSettings(
 	return text;
 }
 
-/** Lays the home out: both homes at `0700`, the notice, and the default settings file. */
+/**
+ * Lays the home out: both homes at `0700`, the notice, and the default settings file, with
+ * the machine's plugin options applied, so a plan machine's home names the plan from setup.
+ */
 export function layoutHome(
 	instance: Pick<Instance, "home" | "dataDir">,
 	options: HomeOptions,
@@ -259,7 +262,13 @@ export function layoutHome(
 	ensureDir(paths.osHome);
 	copyFileSync(join(options.pluginDir, NOTICE_FILE), paths.notice);
 	if (!existsSync(paths.settingsFile)) {
-		writeSettings(paths, DEFAULT_SETTINGS, instanceSystem(options.system), guardOf(options));
+		const settings = withMachineOptions(DEFAULT_SETTINGS, options.env);
+		writeSettings(paths, settings, instanceSystem(options.system), guardOf(options));
+		// As start() does: a plan the machine's option put in force is marked as the machine's,
+		// so dropping the option offers the key again.
+		if (settings.signIn !== DEFAULT_SETTINGS.signIn) {
+			writeFileSync(paths.planByMachine, "", { mode: 0o600 });
+		}
 	}
 }
 

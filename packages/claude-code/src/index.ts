@@ -88,7 +88,9 @@ export const CLAUDE_DOCTOR_LINES: readonly DoctorLine[] = claudeDoctorLines({
 
 export function createClaudePackage(options: HomeOptions & { readonly now?: () => number }) {
 	const signIn = new SignInTracker(options.now);
-	let inForce: ClaudeSettings = DEFAULT_SETTINGS;
+	// The machine's plugin options apply from the first answer: the core asks the sign-in
+	// state BEFORE it starts the program, so a plan machine must read as one from the start.
+	let inForce: ClaudeSettings = withMachineOptions(DEFAULT_SETTINGS, options.env);
 	let served: Instance | undefined;
 	let alignment: Alignment | undefined;
 	let runningAdapter: string | undefined;

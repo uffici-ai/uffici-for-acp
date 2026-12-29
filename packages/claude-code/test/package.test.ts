@@ -1,6 +1,6 @@
 /** The harness package's own answers, outside a running adapter. */
 
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { InstanceNotReady } from "@uffici-for-acp/core";
@@ -157,6 +157,29 @@ describe("the harness package", () => {
 		expect(await pkg.signInState(rig.instance)).not.toBe("signed_in");
 		await pkg.clearInstance(rig.instance);
 		expect(await pkg.signInState(rig.instance)).toBe("not_signed_in");
+	});
+
+	it("🔴 a plan machine reads its plan login BEFORE the program starts: the core asks first", async () => {
+		rig = await makeRig();
+		const env = { [PLUGIN_OPTIONS_ENV]: CLAUDE_PLAN_OPTION };
+		const pkg = createClaudePackage({ pluginDir: rig.pluginDir, env, now: () => 0 });
+		await pkg.layoutHome(rig.instance);
+		const paths = homePaths(rig.instance);
+		expect(await pkg.signInState(rig.instance)).toBe("not_signed_in");
+		writeFileSync(paths.planSignedIn, "");
+		expect(existsSync(paths.apiKeyFile)).toBe(false);
+		// No start yet: the core's start checks ask the sign-in state first, and anything
+		// but not_signed_in lets the program start.
+		expect(await pkg.signInState(rig.instance)).toBe("unknown");
+	});
+
+	it("🔴 lays a plan machine's home out as a plan home, so the doctor reads the plan", async () => {
+		rig = await makeRig();
+		layoutHome(rig.instance, {
+			pluginDir: rig.pluginDir,
+			env: { [PLUGIN_OPTIONS_ENV]: CLAUDE_PLAN_OPTION },
+		});
+		expect(readFileSync(homePaths(rig.instance).signInMethod, "utf8").trim()).toBe("claudePlan");
 	});
 
 	it("🔴 refuses an adapter that is not the one setup locked", async () => {

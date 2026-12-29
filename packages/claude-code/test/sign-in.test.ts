@@ -355,6 +355,18 @@ describe("the plan's sign-in", () => {
 		expect(io.lines.join("\n")).not.toContain("Claude plan");
 	});
 
+	it("🔴 a home laid out with the machine's option offers the key once the option is gone", async () => {
+		const { env } = scratch();
+		const instance = {
+			home: env[STEP_ENV.instanceHome] as string,
+			dataDir: env[STEP_ENV.dataDir] as string,
+		};
+		layoutHome(instance, { pluginDir: PACKAGE, env: { [PLUGIN_OPTIONS_ENV]: CLAUDE_PLAN_OPTION } });
+		const io = terminal(["3"]);
+		expect(await step(env, io)).toBe(SIGN_IN_EXIT.noTerminal);
+		expect(io.lines.slice(0, MENU_LINES.length)).toEqual([...MENU_LINES]);
+	});
+
 	it("reads only the plan option's own word from the machine's options", async () => {
 		const { env } = scratch();
 		const io = terminal(["3"]);

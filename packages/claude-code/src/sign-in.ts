@@ -218,7 +218,7 @@ export async function signInStep(options: SignInOptions): Promise<number> {
 	const paths = homePaths(instance);
 	if (!existsSync(paths.settingsFile)) {
 		try {
-			layoutHome(instance, { pluginDir: options.pluginDir });
+			layoutHome(instance, { pluginDir: options.pluginDir, env });
 		} catch {
 			io.close();
 			return SIGN_IN_EXIT.failed;

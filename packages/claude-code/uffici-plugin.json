@@ -62,9 +62,9 @@
 	"signIn": {
 		"command": ["node", "${pluginDir}/sign-in.js"],
 		"failures": {
-			"30": "Sign-in did not complete. Run uffici sign-in again and paste an Anthropic API key.",
+			"30": "Sign-in did not complete. Run uffici sign-in again.",
 			"31": "This step is run by uffici sign-in, not by hand.",
-			"32": "A key can only be pasted in a terminal window: run uffici sign-in there."
+			"32": "Sign-in needs a terminal window: run uffici sign-in there."
 		}
 	},
 	"signInNotice": "SIGN-IN-NOTICE.txt",

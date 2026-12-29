@@ -1,11 +1,12 @@
 /** The doctor's lines and the install-time steps, on a rig with the real adapter linked in. */
 
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { INSTANCE_REPORT_FILE, type Instance, type SandboxVerdict } from "@uffici-for-acp/core";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { CLAUDE_PLAN_OPTION, PLUGIN_OPTIONS_ENV } from "../src/config.ts";
 import { claudeDoctorLines, manifestFailureSentence } from "../src/doctor.ts";
 import { homePaths, layoutHome, recordRunningDrift } from "../src/home.ts";
 import { POLICY_DIRS } from "../src/policy.ts";
@@ -274,6 +275,25 @@ describe("the install step", () => {
 		expect(calls[0]?.args).toContain("--ignore-scripts");
 		expect(calls[0]?.env).toEqual({ HOME: rig.instance.dataDir, PATH: npmDir, LANG: "C.UTF-8" });
 		expect(existsSync(homePaths(rig.instance).settingsFile)).toBe(true);
+	});
+
+	it("🔴 lays a plan machine's home out as the machine's plan, from the step's own environment", async () => {
+		rig = await makeRig();
+		const npmDir = join(rig.root, "npm-bin");
+		mkdirSync(npmDir);
+		writeFileSync(join(npmDir, "npm"), "#!/bin/sh\nexit 0\n");
+		chmodSync(join(npmDir, "npm"), 0o755);
+		const code = await install({
+			pluginDir: rig.pluginDir,
+			instanceHome: rig.instance.home,
+			dataDir: rig.instance.dataDir,
+			env: { PATH: npmDir, [PLUGIN_OPTIONS_ENV]: CLAUDE_PLAN_OPTION },
+			runNpm: () => 0,
+		});
+		expect(code).toBe(0);
+		const paths = homePaths(rig.instance);
+		expect(readFileSync(paths.signInMethod, "utf8").trim()).toBe("claudePlan");
+		expect(existsSync(paths.planByMachine)).toBe(true);
 	});
 
 	it("exits 20 with no package manager, a failed one, or no program after it", async () => {
