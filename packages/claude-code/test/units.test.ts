@@ -151,6 +151,7 @@ describe("the adapter's environment", () => {
 			CLAUDE_CONFIG_DIR: "/c",
 			CLAUDE_CODE_EXECUTABLE: "/p",
 			CLAUDE_CODE_MAX_RETRIES: String(MAX_RETRIES),
+			ENABLE_CLAUDEAI_MCP_SERVERS: "false",
 			ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
 		});
 		expect(

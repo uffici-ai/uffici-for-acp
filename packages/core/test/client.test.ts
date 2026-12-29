@@ -376,10 +376,11 @@ describe("WireClient — briefs, posts and redelivery", () => {
 		const r = await rig();
 		await r.deliver(r.brief("r-1"), () => r.briefs.length === 1);
 		r.client.ack("r-1", "accepted", "fresh");
-		r.client.done("r-1", "error", "model_error");
+		r.client.done("r-1", "empty");
 		r.standIn.send(r.brief("r-1"));
 		await r.standIn.until(() => r.sent("done").length === 2);
-		expect(r.sent("done")[1]).toMatchObject({ outcome: "error", errorClass: "model_error" });
+		expect(r.sent("done")[1]).toMatchObject({ outcome: "empty" });
+		expect(r.briefs).toHaveLength(1);
 
 		await r.deliver(r.brief("r-2"), () => r.briefs.length === 2);
 		r.standIn.send(r.brief("r-2"));
@@ -392,6 +393,40 @@ describe("WireClient — briefs, posts and redelivery", () => {
 		expect(r.briefs).toHaveLength(2);
 		expect(r.client.done("r-1", "answered")).toMatchObject({ refusal: "closed" });
 		expect(r.client.post("r-1", { text: "x" })).toMatchObject({ refusal: "closed" });
+	});
+
+	it("runs again a redelivered request it closed with an error, after a restart", async () => {
+		const r = await rig();
+		const brief = r.brief("r-1");
+		await r.deliver(brief, () => r.briefs.length === 1);
+		r.client.ack("r-1", "accepted", "fresh");
+		// The companion went away under the turn: the error's sentence and the done were
+		// handed over, and never reached the platform, which offers the request again.
+		expect(r.client.post("r-1", { text: "This agent's model did not answer." }).sent).toBe(true);
+		r.client.done("r-1", "error", "model_error");
+		await r.standIn.until(() => r.sent("done").length === 1);
+		await r.client.close();
+
+		const again = r.newClient();
+		const exit = again.connect();
+		await until(() => again.connected);
+		r.standIn.send(brief);
+		await until(() => r.briefs.length === 2);
+		expect(r.sent("done")).toHaveLength(1);
+		expect(again.ack("r-1", "accepted", "fresh").sent).toBe(true);
+		expect(again.post("r-1", { text: "The invoice is with finance." }).sent).toBe(true);
+		expect(again.done("r-1", "answered").sent).toBe(true);
+		await r.standIn.until(() => r.sent("done").length === 2);
+		expect(r.sent("done")[1]).toMatchObject({ requestId: "r-1", outcome: "answered" });
+		expect(
+			JSON.parse(
+				readFileSync(join(r.standIn.env().UFFICI_PLUGIN_DATA as string, LEDGER_FILE), "utf8"),
+			).records,
+		).toEqual([
+			expect.objectContaining({ requestId: "r-1", state: "closed", posts: 1, outcome: "answered" }),
+		]);
+		await again.close();
+		expect(await exit).toBe(EXIT.clean);
 	});
 
 	it("tells every brief to upgrade a companion without a required feature, and sends the same hello whatever the features", async () => {

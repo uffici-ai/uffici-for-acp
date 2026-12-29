@@ -1,6 +1,8 @@
 /**
  * The request ledger: what this plugin did for each request the companion handed
- * it, so a brief delivered again never produces a second post.
+ * it, so a brief delivered again never produces a second post — except one this
+ * plugin closed with an error, which runs again (`dropFailed`): that error never
+ * reached the platform, or the request would not be offered again.
  *
  * In memory it holds each open request's conversation, state, post count and
  * deadline. On disk (`$UFFICI_PLUGIN_DATA/ledger.json`) it keeps, for every request
@@ -113,6 +115,18 @@ export class RequestLedger {
 		if (record !== undefined && record.state === "open" && record.posts === 0) {
 			this.records.delete(requestId);
 		}
+	}
+
+	/**
+	 * Drops a request this plugin closed with an error, so a redelivery runs it again
+	 * from nothing; any other record is kept. Answers the dropped record.
+	 */
+	dropFailed(requestId: string): LedgerRecord | undefined {
+		const record = this.records.get(requestId);
+		if (record?.state !== "closed" || record.outcome !== "error") return undefined;
+		this.records.delete(requestId);
+		this.persist();
+		return record;
 	}
 
 	/** The milliseconds left before the request's deadline; negative once it passed. */

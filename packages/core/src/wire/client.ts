@@ -7,7 +7,8 @@
  * answer, hands each brief to the core, and carries the core's acks, posts and
  * dones back — every outbound frame checked against the copied schema first,
  * every inbound one before it is read. It holds the request ledger, so a brief
- * delivered again never produces a second post; the call tunnel, held under the
+ * delivered again never produces a second post (one it closed with an error runs
+ * again); the call tunnel, held under the
  * companion's bound; and the plugin's own log lines, shipped as `logs.push`.
  *
  * 🔴 The wire token is SECRET-CLASS: read at every connect, held in memory only,
@@ -874,26 +875,28 @@ export class WireClient {
 	private receiveBrief(frame: Frame): void {
 		if (this.stopping) return;
 		const requestId = frame.requestId as string;
+		const failed = this.ledger.dropFailed(requestId);
+		if (failed !== undefined) {
+			// Delivered again after this plugin closed it with an error: the done never took
+			// (a closed request is never offered again), so the error was most likely the
+			// companion going away under the turn, and the person has no answer. It runs
+			// again, from nothing. At least once, as after a harness restart: if the first
+			// post landed, the person may see that sentence (or partial text) again, a
+			// lasting fault answers its sentence twice, and the turn's tool calls may repeat;
+			// the request's deadline bounds it.
+			this.log.info("wire.redelivery_rerun", { requestId, posts: failed.posts });
+		}
 		const record = this.ledger.get(requestId);
 		if (record !== undefined && (record.posts > 0 || record.state === "closed")) {
 			// Delivered again after this plugin posted or closed: no second post, nothing runs.
 			const live = this.live.get(requestId);
 			this.clock.clearTimeout(live?.ackTimer);
 			this.live.delete(requestId);
+			// An error-closed record was dropped above, so the outcome is never `error` here.
 			const outcome: ClosedOutcome = record.posts > 0 ? "answered" : (record.outcome ?? "empty");
 			this.send("ack", { v: 1, type: "ack", requestId, outcome: "accepted", session: "resumed" });
-			this.send("done", {
-				v: 1,
-				type: "done",
-				requestId,
-				outcome,
-				...(outcome === "error" ? { errorClass: record.errorClass ?? "internal" } : {}),
-			});
-			this.ledger.close(
-				requestId,
-				outcome,
-				outcome === "error" ? (record.errorClass ?? "internal") : undefined,
-			);
+			this.send("done", { v: 1, type: "done", requestId, outcome });
+			this.ledger.close(requestId, outcome);
 			this.log.info("wire.redelivery_answered", { requestId, posts: record.posts });
 			return;
 		}

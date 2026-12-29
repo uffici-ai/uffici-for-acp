@@ -19,6 +19,7 @@ export const ADAPTER_ENV_NAMES = [
 	"DISABLE_AUTOUPDATER",
 	"CLAUDE_CODE_DISABLE_AUTO_MEMORY",
 	"CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+	"ENABLE_CLAUDEAI_MCP_SERVERS",
 	"CLAUDE_CODE_MAX_RETRIES",
 	"ANTHROPIC_BASE_URL",
 ] as const;
@@ -57,6 +58,9 @@ export function adapterEnv(env: AgentEnvironment, homes: AdapterHomes): Record<s
 	// The program's own memory and instruction files stay off: Uffici is the memory.
 	out.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
 	out.CLAUDE_CODE_DISABLE_CLAUDE_MDS = "1";
+	// 🔴 A plan sign-in would load the signed-in person's own claude.ai connectors (mail,
+	// files, calendars) into every session, outside Uffici's tools, approvals and trail.
+	out.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
 	out.CLAUDE_CODE_MAX_RETRIES = String(MAX_RETRIES);
 	if (homes.devModelOrigin !== undefined) out.ANTHROPIC_BASE_URL = homes.devModelOrigin;
 	return out;
