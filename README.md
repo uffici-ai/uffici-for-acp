@@ -6,17 +6,18 @@ next to the Uffici companion on your machine, as a program of its own, and turns
 the conversations your Uffici agent is asked to answer into sessions of the
 harness — so the agent works in Uffici with the harness you already use.
 
-**A preview.** There are two plugins today: one for Codex and one for Claude Agent
-(Anthropic's coding agent, harness kind `claude-code`). Uffici offers each only to the
-organizations it has enabled, and neither is ready for general use: read
+**A preview.** There are three plugins today: one for Codex, one for Claude Agent
+(Anthropic's coding agent, harness kind `claude-code`) and one for Grok Build (xAI's
+coding agent, harness kind `grok-build`). Uffici offers each only to the organizations it
+has enabled, and none is ready for general use: read
 [What works today](#what-works-today) before you install one.
 
 ## What is here
 
 - A core shared by every harness: the connection to the companion, and the one
   list of what a harness package must provide.
-- One package per harness: Codex's (`packages/codex`) and Claude Agent's
-  (`packages/claude-code`). Each ships as its own release archive,
+- One package per harness: Codex's (`packages/codex`), Claude Agent's
+  (`packages/claude-code`) and Grok Build's (`packages/grok-build`). Each ships as its own release archive,
   `uffici-for-acp-<kind>.tar.gz`, with this README inside.
 
 The core holds no knowledge of any particular harness; each harness's package
@@ -72,6 +73,21 @@ into the instance's home and read by the program alone, never by Uffici. Uffici 
 offer a Claude plan's own login to its customers: Anthropic does not allow a third party
 to offer it without its approval. On Linux the
 sandbox needs `bubblewrap` and `socat`, which
+[prepare the sandbox](#prepare-the-sandbox-on-linux) installs.
+
+## How the Grok Build plugin works
+
+It follows the same design: a dedicated instance per agent, with the Grok Build program
+pinned by version and by its own checksum, downloaded from xAI's published download
+location by setup, in a home of its own. The program speaks ACP itself, so there is no
+adapter: a small launcher in the plugin starts one program process, with a home of its
+own, for each open conversation, and Uffici writes the instance's configuration every time
+it starts. Every command runs in the program's own sandbox, confined to the agent's
+working folder with no network, and the plugin declines any permission request that still
+arrives. The instance signs in with an xAI API key, written by `uffici sign-in` into the
+instance's home and read only by the launcher that starts the program, never by Uffici;
+the sandbox denies that file to every command. It runs on Linux amd64 only (Ubuntu 24.04
+and Debian 13), where the sandbox needs `bubblewrap`, which
 [prepare the sandbox](#prepare-the-sandbox-on-linux) installs.
 
 ## What works today
@@ -183,7 +199,7 @@ On Linux the sandbox that confines the agent's commands cannot start until
 `prepare-linux-sandbox.sh` has been run once as root. It ships in the plugin's release
 archive, and its source is [dev/prepare-linux-sandbox.sh](dev/prepare-linux-sandbox.sh).
 It installs the `bubblewrap` and `socat` packages if they are missing (Claude Agent's
-sandbox needs both; Codex's needs `bubblewrap`). Where AppArmor restricts
+sandbox needs both; Codex's and Grok Build's need `bubblewrap`). Where AppArmor restricts
 unprivileged user namespaces, as on Ubuntu 24.04, it also writes and loads the AppArmor
 profile `/etc/apparmor.d/bwrap`, which lets `/usr/bin/bwrap` create user namespaces; on
 Debian 13 nothing restricts them, and it installs bubblewrap only. Running it again

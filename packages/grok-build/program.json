@@ -1,0 +1,11 @@
+{
+	"version": "1.0.122",
+	"sources": ["https://x.ai/cli", "https://storage.googleapis.com/grok-build-public-artifacts/cli"],
+	"systems": {
+		"linux-x64": {
+			"archive": "grok-1.0.122-linux-x86_64.gz",
+			"archiveSha256": "9262e819e7f808cbadb291d89b26162dd05cbb2c70c7e8e1b0cb792c7219108d",
+			"sha256": "a13cf78925562bfd98517f272675d735f6881b4983ca40862bc89dee8f9e87f3"
+		}
+	}
+}

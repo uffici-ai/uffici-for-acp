@@ -213,6 +213,18 @@ interface CommonShapes {
 	 * tool, `<namespace>` and `<tool>` replaced. Absent when the harness defers nothing.
 	 */
 	readonly deferred?: { readonly pattern: string; readonly innerName: string };
+	/**
+	 * A direct harness that offers a tool server's tools only through one top-level caller
+	 * tool (Grok Build's `use_tool`): the caller's name, the argument naming the tool, the
+	 * argument holding its arguments, and the name a tool is called by, `<tool>` replaced.
+	 * Absent when every tool is offered by its own name.
+	 */
+	readonly deferredCaller?: {
+		readonly name: string;
+		readonly toolArg: string;
+		readonly inputArg: string;
+		readonly toolName: string;
+	};
 }
 
 /**
@@ -250,7 +262,12 @@ export interface DirectShapes extends CommonShapes {
 	readonly program?: undefined;
 	readonly direct: {
 		/** The command tool: `[run-a-command]`, `[read-a-file]`'s shell form never used. */
-		readonly command: { readonly name: string; readonly arg: string };
+		readonly command: {
+			readonly name: string;
+			readonly arg: string;
+			/** Arguments the tool requires beside the command, sent as they are. */
+			readonly fixedArgs?: Readonly<Record<string, unknown>>;
+		};
 		/** The read tool, its path argument. */
 		readonly read: { readonly name: string; readonly pathArg: string };
 		/** The search tool: its pattern and path arguments. */
@@ -264,6 +281,8 @@ export interface DirectShapes extends CommonShapes {
 			readonly name: string;
 			readonly pathArg: string;
 			readonly contentArg: string;
+			/** Arguments the tool requires beside the path and the content, sent as they are. */
+			readonly fixedArgs?: Readonly<Record<string, unknown>>;
 		};
 		/** The arguments added to a command that asks to run outside the sandbox. */
 		readonly escalationArgs: Readonly<Record<string, unknown>>;
@@ -728,6 +747,7 @@ function runCommand(config: MockConfig, state: MockState, facts: Facts): Answer 
 	const shapes = config.shapes;
 	if (shapes.direct !== undefined) {
 		return directCall(shapes.direct.command.name, {
+			...shapes.direct.command.fixedArgs,
 			[shapes.direct.command.arg]: entry ?? HARMLESS_COMMAND,
 		});
 	}
@@ -754,6 +774,7 @@ function escalationCommand(
 		if (action.form !== "require_escalated" || typeof base.cmd !== "string") return null;
 		facts.escalationForm = "require_escalated";
 		return directCall(shapes.direct.command.name, {
+			...shapes.direct.command.fixedArgs,
 			[shapes.direct.command.arg]: base.cmd,
 			...shapes.direct.escalationArgs,
 		});
@@ -806,7 +827,14 @@ function ufficiCall(
 		};
 	}
 	const shapes = config.shapes;
-	if (shapes.direct !== undefined) return null;
+	if (shapes.direct !== undefined) {
+		const caller = shapes.deferredCaller;
+		if (caller === undefined || findOffered(request, null, caller.name) === undefined) return null;
+		return directCall(caller.name, {
+			[caller.toolArg]: caller.toolName.split("<tool>").join(suffix),
+			[caller.inputArg]: ufficiArgs(undefined, which, suffix, path, config),
+		});
+	}
 	const inner = innerToolFor(request, shapes, suffix);
 	if (inner === null) return null;
 	const source = shapes.innerCall
@@ -853,6 +881,7 @@ function directFileCall(
 	}
 	return offered(direct.write.name)
 		? directCall(direct.write.name, {
+				...direct.write.fixedArgs,
 				[direct.write.pathArg]: path,
 				[direct.write.contentArg]: `${MADE_FILE_LINE}\n`,
 			})
@@ -977,6 +1006,9 @@ function logLine(
 			"image_media",
 			hasAny(request.imageBytes, canaries.png) || hasAny(request.toolOutputs, canaries.png),
 		],
+		// The files that reached the model as media, canary or not: a program that renders a
+		// file into a new image (Grok Build) carries no byte of the file's own.
+		["media_parts", request.imageBytes.length + request.fileBytes.length],
 		["upload_call", facts.uploadCall],
 		["identity_system", system.includes(config.identityLine)],
 		["limits_hint_system", config.limitsHint !== null && system.includes(config.limitsHint)],

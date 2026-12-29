@@ -30,6 +30,7 @@ export default defineConfig({
 				"**/core/src/**": FLOOR,
 				"**/codex/src/**": FLOOR,
 				"**/claude-code/src/**": FLOOR,
+				"**/grok-build/src/**": FLOOR,
 			},
 		},
 	},

@@ -1,0 +1,5 @@
+This step signs the agent in with an xAI API key, created in the xAI Console.
+The key you paste goes from this terminal straight into a file only the program's launcher reads; no Uffici program reads it.
+What the agent uses is billed to the key's team, under xAI's Enterprise Terms of Service.
+Turn on Zero Data Retention for the key's team before the agent handles personal data: xAI asks for it.
+An agent that answers a channel sends its correspondents' messages to the account the key belongs to.

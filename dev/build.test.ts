@@ -53,7 +53,7 @@ afterAll(() => rmSync(out, { recursive: true, force: true }));
 
 describe("the staged asset", () => {
 	it("holds exactly ASSET_ENTRIES for every kind", () => {
-		expect(Object.keys(ASSET_ENTRIES)).toEqual(["codex", "claude-code"]);
+		expect(Object.keys(ASSET_ENTRIES)).toEqual(["codex", "claude-code", "grok-build"]);
 		for (const kind of Object.keys(ASSET_ENTRIES)) {
 			expect(stagedEntryOffences(stagedDir(out, kind), kind)).toEqual([]);
 		}

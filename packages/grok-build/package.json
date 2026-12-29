@@ -1,0 +1,15 @@
+{
+	"name": "@uffici-for-acp/grok-build",
+	"private": true,
+	"type": "module",
+	"license": "Apache-2.0",
+	"scripts": {
+		"mock": "node dev/model-mock/server.ts"
+	},
+	"dependencies": {
+		"@uffici-for-acp/core": "workspace:*"
+	},
+	"exports": {
+		".": "./src/index.ts"
+	}
+}

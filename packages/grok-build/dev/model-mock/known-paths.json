@@ -1,0 +1,30 @@
+{
+	"_source": "The paths the pinned Grok Build program (1.0.122) requested of a mock on 2026-12-29 (no key, no real call): the model list and the key's own record at every start, the service's root, and the completions path. Every other path is answered 404 and logged unknown_path.",
+	"paths": [
+		{
+			"path": "POST /v1/chat/completions",
+			"answer": "chatCompletions"
+		},
+		{
+			"path": "GET /v1/models",
+			"answer": {
+				"status": 200,
+				"body": {
+					"object": "list",
+					"data": [
+						{ "id": "grok-4.6", "object": "model", "owned_by": "xai" },
+						{ "id": "grok-4.5", "object": "model", "owned_by": "xai" }
+					]
+				}
+			}
+		},
+		{
+			"path": "GET /v1/api-key",
+			"answer": { "status": 200, "body": {} }
+		},
+		{
+			"path": "GET /",
+			"answer": { "status": 200, "body": {} }
+		}
+	]
+}

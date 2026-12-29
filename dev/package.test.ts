@@ -90,7 +90,12 @@ describe("the packaged release", () => {
 	afterAll(() => rmSync(release, { recursive: true, force: true }));
 
 	it("writes one archive per harness and the checksum list, nothing else", () => {
-		expect(files).toEqual([assetName("codex"), assetName("claude-code"), CHECKSUMS_FILE]);
+		expect(files).toEqual([
+			assetName("codex"),
+			assetName("claude-code"),
+			assetName("grok-build"),
+			CHECKSUMS_FILE,
+		]);
 		expect(assetName("codex")).toBe("uffici-for-acp-codex.tar.gz");
 		expect(assetName("claude-code")).toBe("uffici-for-acp-claude-code.tar.gz");
 	});
@@ -142,7 +147,7 @@ describe("the packaged release", () => {
 	});
 
 	it("lists each archive's sha256 in sha256sum's format", () => {
-		const lines = ["codex", "claude-code"].map((kind) => {
+		const lines = ["codex", "claude-code", "grok-build"].map((kind) => {
 			const archive = assetName(kind);
 			const sum = createHash("sha256")
 				.update(readFileSync(join(release, archive)))

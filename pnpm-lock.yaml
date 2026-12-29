@@ -71,6 +71,12 @@ importers:
         specifier: 8.23.1
         version: 8.23.1
 
+  packages/grok-build:
+    dependencies:
+      '@uffici-for-acp/core':
+        specifier: workspace:*
+        version: link:../core
+
 packages:
 
   '@agentclientprotocol/claude-agent-acp@0.120.1':

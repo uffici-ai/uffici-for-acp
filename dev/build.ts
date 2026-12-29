@@ -27,6 +27,7 @@ export const STEP_BUNDLES: Readonly<Record<string, string>> = {
 	"doctor.js": "doctor.ts",
 	"sign-in.js": "sign-in.ts",
 	"file-guard.js": "file-guard.ts",
+	"mux.js": "mux.ts",
 };
 
 /** The staged directory of `kind` under `out`. */
@@ -79,6 +80,7 @@ export async function buildAll(out = join(ROOT, "dist")): Promise<string[]> {
 		const sources: Record<string, string> = {
 			"uffici-plugin.json": join(pkg, "uffici-plugin.json"),
 			"NOTICE.txt": join(pkg, "NOTICE.txt"),
+			"program.json": join(pkg, "program.json"),
 			"SIGN-IN-NOTICE.txt": join(pkg, "SIGN-IN-NOTICE.txt"),
 			"package.json": join(pkg, "install", "package.json"),
 			"package-lock.json": join(pkg, "install", "package-lock.json"),
@@ -134,7 +136,7 @@ function escapeRegExp(text: string): string {
 /** A bundled package's declared licence, read from its own manifest in the first package that has it. */
 export function packageLicense(
 	name: string,
-	from: readonly string[] = ["core", "codex", "claude-code"].map((pkg) =>
+	from: readonly string[] = ["core", "codex", "claude-code", "grok-build"].map((pkg) =>
 		join(ROOT, "packages", pkg),
 	),
 ): string {

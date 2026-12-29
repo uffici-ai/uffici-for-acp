@@ -1,0 +1,47 @@
+{
+	"_source": "Written by hand from the requests the pinned Grok Build program (1.0.122, `grok agent stdio`) sent to a MOCK on 2026-12-29, its session agent profile closed to run_terminal_command, read_file, search_replace, list_dir and grep (a new file is search_replace with an empty old_string): each action is a top-level function tool, Uffici's tool server is reached only through `use_tool` (its tools deferred, named `<server>__<tool>`), and the program has no way to run a command outside its sandbox. Never from a recorded call to a real provider. The program's own question tool is switched off for every session; Uffici's uffici_ask is called through use_tool.",
+	"direct": {
+		"command": {
+			"name": "run_terminal_command",
+			"arg": "command",
+			"fixedArgs": {
+				"description": "Run the command the model mock asks for"
+			}
+		},
+		"read": {
+			"name": "read_file",
+			"pathArg": "target_file"
+		},
+		"search": {
+			"name": "grep",
+			"patternArg": "pattern",
+			"pathArg": "path"
+		},
+		"write": {
+			"name": "search_replace",
+			"pathArg": "file_path",
+			"contentArg": "new_string",
+			"fixedArgs": {
+				"old_string": ""
+			}
+		},
+		"escalationArgs": {}
+	},
+	"deferredCaller": {
+		"name": "use_tool",
+		"toolArg": "tool_name",
+		"inputArg": "tool_input",
+		"toolName": "uffici__<tool>"
+	},
+	"question": {
+		"namespace": null,
+		"name": "ask_user_question",
+		"args": {
+			"question": "Which board do you mean?",
+			"options": ["Uffici task board", "Another app"]
+		}
+	},
+	"requestPermissions": null,
+	"shellNames": ["run_terminal_command"],
+	"webNames": ["web_search", "web_fetch", "x_search"]
+}
