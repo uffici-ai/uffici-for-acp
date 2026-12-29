@@ -52,6 +52,16 @@ export function manifestFailureSentence(pluginDir: string, code: number): string
 	return undefined;
 }
 
+/** Whether the instance's settings file switches the account's own connectors off. */
+export function accountConnectorsOff(settingsFile: string): boolean {
+	try {
+		const parsed = JSON.parse(readFileSync(settingsFile, "utf8")) as Record<string, unknown>;
+		return parsed.disableClaudeAiConnectors === true;
+	} catch {
+		return false;
+	}
+}
+
 export function claudeDoctorLines(options: ClaudeDoctorOptions): readonly DoctorLine[] {
 	return [
 		{
@@ -112,6 +122,16 @@ export function claudeDoctorLines(options: ClaudeDoctorOptions): readonly Doctor
 		{
 			id: "drift",
 			run: async (instance) => runningDriftDoctorLine(readRecordedDrift(instance.dataDir)),
+		},
+		{
+			id: "connectors",
+			run: async (instance) =>
+				accountConnectorsOff(homePaths(instance).settingsFile)
+					? { ok: true, text: "account connectors: off" }
+					: {
+							ok: false,
+							text: `account connectors: the settings file does not switch the Claude account's own connectors off. The agent's next start writes it again: run uffici sign-in if it is not signed in, else run uffici setup again`,
+						},
 		},
 		{
 			id: "instance_home",

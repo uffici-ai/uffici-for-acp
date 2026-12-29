@@ -183,6 +183,11 @@ export function buildSettingsFile(
 			],
 		},
 		autoMemoryEnabled: false,
+		// 🔴 The signed-in account's own claude.ai connectors (mail, files, calendars) stay
+		// out of every conversation, beside the environment's switch: a plan sign-in would
+		// load them outside Uffici's tools, approvals and trail. Read by the pinned program
+		// 2.1.355 (its settings schema); re-check the name on every program bump.
+		disableClaudeAiConnectors: true,
 		...(settings.signIn === "apiKey"
 			? { apiKeyHelper: `cat ${shellQuote(join(place.claudeHome, API_KEY_FILE))}` }
 			: {}),

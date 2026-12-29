@@ -162,6 +162,22 @@ describe("the doctor", () => {
 		expect(got.sandbox?.ok).toBe(false);
 	});
 
+	it("🔴 says the account's own connectors are off, and not when the settings file lost it", async () => {
+		const r = await laidOut();
+		let got = await lines(r);
+		expect(got.connectors).toEqual({ ok: true, text: "account connectors: off" });
+		const file = homePaths(r.instance).settingsFile;
+		const settings = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+		writeFileSync(file, JSON.stringify({ ...settings, disableClaudeAiConnectors: false }));
+		got = await lines(r);
+		expect(got.connectors?.ok).toBe(false);
+		// Setup keeps an existing settings file and only a start rewrites it, after the
+		// sign-in: an unsigned machine is told to sign in.
+		expect(got.connectors?.text).toContain("run uffici sign-in if it is not signed in");
+		writeFileSync(file, "not json");
+		expect((await lines(r)).connectors?.ok).toBe(false);
+	});
+
 	it("has no sentence for a code or a manifest it cannot read", () => {
 		expect(manifestFailureSentence("/definitely/not/here", 21)).toBeUndefined();
 		expect(manifestFailureSentence(PACKAGE, 99)).toBeUndefined();

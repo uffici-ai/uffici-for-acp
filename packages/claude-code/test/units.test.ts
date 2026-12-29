@@ -19,7 +19,7 @@ import {
 	withheldFor,
 	withMachineOptions,
 } from "../src/config.ts";
-import { adapterEnv, DEV_MODEL_VARIABLE, MAX_RETRIES } from "../src/env.ts";
+import { ADAPTER_ENV_NAMES, adapterEnv, DEV_MODEL_VARIABLE, MAX_RETRIES } from "../src/env.ts";
 import { classifyFailure } from "../src/failures.ts";
 import { buildLimitsHint } from "../src/hint.ts";
 import {
@@ -126,6 +126,7 @@ describe("the settings", () => {
 			defaultMode: "default",
 			disableBypassPermissionsMode: "disable",
 		});
+		expect(file.disableClaudeAiConnectors).toBe(true);
 		// A compound command runs without asking, inside the same sandbox.
 		expect((file.permissions as { allow: string[] }).allow).toContain("Bash");
 		expect(JSON.stringify(file.hooks)).toContain('"command":"guard"');
@@ -135,6 +136,8 @@ describe("the settings", () => {
 			{ system: "linux", claudeHome: "/c", fileGuard: "g" },
 		);
 		expect(plan).not.toHaveProperty("apiKeyHelper");
+		// The plan sign-in is the case the switch exists for.
+		expect(plan.disableClaudeAiConnectors).toBe(true);
 		expect(fileGuardCommand("/p's", "/n")).toBe("'/n' '/p'\\''s/file-guard.js'");
 	});
 });
@@ -159,6 +162,16 @@ describe("the adapter's environment", () => {
 		expect(
 			adapterEnv({}, { claudeHome: "/c", osHome: "/o", program: "/p" }).ANTHROPIC_BASE_URL,
 		).toBeUndefined();
+	});
+
+	it("holds exactly the names it declares, and no other", () => {
+		const env = adapterEnv({ PATH: "/bin", USER: "u", LANG: "C" } as never, {
+			claudeHome: "/c",
+			osHome: "/o",
+			program: "/p",
+			devModelOrigin: "http://127.0.0.1:1",
+		});
+		expect(Object.keys(env).sort()).toEqual([...ADAPTER_ENV_NAMES].sort());
 	});
 });
 
