@@ -10,8 +10,8 @@
  * accepted the warning: Anthropic does not allow a third party to offer it without its
  * approval. It runs the program's own `auth login` at the person's terminal; the program
  * keeps the token, and no Uffici process reads it. The warning is shown again here, and
- * the person types yes. The machine's plan option (`CLAUDE_PLAN_OPTION`, given at setup for
- * testing) offers it the same way, whatever the agent's setting.
+ * the person types yes. The machine's plan option (`CLAUDE_PLAN_OPTION`, internal) offers
+ * it the same way, whatever the agent's setting.
  */
 
 import { spawn, spawnSync } from "node:child_process";

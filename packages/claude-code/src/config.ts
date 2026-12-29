@@ -33,9 +33,9 @@ export type SignInMethod = (typeof SIGN_IN_VALUES)[number];
 export const PLUGIN_OPTIONS_ENV = "UFFICI_PLUGIN_OPTIONS";
 
 /**
- * 🔴 The plugin option that makes this machine's instance sign in with a Claude plan,
- * whatever the agent's `signIn` setting says: given at setup with `--plugin-option`, for
- * testing. The sign-in still shows the warning and asks the person to type yes.
+ * 🔴 The machine's plugin option for a Claude plan's sign-in, whatever the agent's `signIn`
+ * setting says. Internal, not offered to customers. The sign-in still shows the warning and
+ * asks the person to type yes.
  */
 export const CLAUDE_PLAN_OPTION = "claude-plan";
 
