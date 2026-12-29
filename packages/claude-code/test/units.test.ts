@@ -126,6 +126,8 @@ describe("the settings", () => {
 			defaultMode: "default",
 			disableBypassPermissionsMode: "disable",
 		});
+		// A compound command runs without asking, inside the same sandbox.
+		expect((file.permissions as { allow: string[] }).allow).toContain("Bash");
 		expect(JSON.stringify(file.hooks)).toContain('"command":"guard"');
 		expect(file.apiKeyHelper).toBe("cat '/h o/claude/api-key'");
 		const plan = buildSettingsFile(

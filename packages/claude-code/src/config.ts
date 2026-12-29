@@ -147,6 +147,10 @@ export function buildSettingsFile(
 				"Read(./**)",
 				"Glob",
 				"Grep",
+				// 🔴 Every command runs: the sandbox alone allows only commands the program can
+				// read as simple, and asks for a loop, a `$(…)` or arithmetic. The sandbox below
+				// still confines every one (no way out, refused when it is unavailable).
+				"Bash",
 				`mcp__${UFFICI_TOOL_SERVER_NAME}`,
 			],
 		},

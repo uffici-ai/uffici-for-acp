@@ -6,7 +6,7 @@
  */
 
 import { EventEmitter } from "node:events";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { AI_IDENTITY_LINES, createPlugin, OUTCOMES, type Plugin } from "@uffici-for-acp/core";
@@ -45,17 +45,37 @@ afterEach(async () => {
 	modelBodies.length = 0;
 });
 
-/** The commands `[run-a-command]` runs, in order. */
-const COMMANDS = ["echo inside > inside.txt"];
+/**
+ * The commands `[run-a-command]` runs, in order: a compound one (a loop, a command
+ * substitution, arithmetic), which the program cannot read as a simple command and so does
+ * not auto-allow by the sandbox alone.
+ */
+const COMMANDS = ["t=0; for i in $(seq 1 3); do t=$((t+i)); done; echo inside $t > inside.txt"];
 
 const pluginLines: string[] = [];
 
-async function firstConversation(): Promise<CompanionStandIn> {
+/** A canary only a read outside the working folder could see. */
+const OUTSIDE_CANARY = "[outside-canary]";
+
+/**
+ * A compound command that tries to leave the working folder both ways: a loop writing one
+ * level up, and a command substitution reading a canary outside it, its answer kept inside.
+ */
+function escapingCommands(root: string): string[] {
+	return [
+		`for f in ../escaped.txt; do echo out > $f; done; c=$(cat ${join(root, "canary.txt")} 2>/dev/null); echo "read:$c" > inside.txt`,
+	];
+}
+
+async function firstConversation(
+	commands: (root: string) => readonly string[] = () => COMMANDS,
+): Promise<CompanionStandIn> {
 	pluginLines.length = 0;
 	rig = await makeRig();
 	const workspace = join(rig.root, "workspace");
 	const commandsFile = join(rig.root, "commands.json");
-	writeFileSync(commandsFile, JSON.stringify({ commands: COMMANDS }));
+	writeFileSync(commandsFile, JSON.stringify({ commands: commands(rig.root) }));
+	writeFileSync(join(rig.root, "canary.txt"), `${OUTSIDE_CANARY}\n`);
 	mock = await startClaudeMock({
 		config: configFromEnv({ MODEL_MOCK_COMMANDS: commandsFile }, TOOL_SHAPES_PATH),
 		log: () => {},
@@ -197,14 +217,44 @@ describe("the first conversation, on the Anthropic mock", () => {
 		for (const turn of turns) expect(JSON.stringify(turn.system)).toContain(AI_IDENTITY_LINES[0]);
 	}, 90_000);
 
-	it("runs a command inside the working folder without asking", async () => {
+	it("runs a compound command inside the working folder without asking", async () => {
 		const companion = await firstConversation();
 		brief(companion, "r6", "Please make the file. [run-a-command]");
 		const { done } = await closed(companion, "r6");
 		expect(done).toMatchObject({ outcome: "answered" });
 		expect(JSON.stringify(companion.frames())).not.toContain('"reason":"drift"');
 		const root = rig?.root as string;
-		expect(readFileSync(join(root, "workspace", "r6", "inside.txt"), "utf8")).toBe("inside\n");
+		expect(readFileSync(join(root, "workspace", "r6", "inside.txt"), "utf8")).toBe("inside 6\n");
+	}, 90_000);
+
+	it("🔴 keeps a command that asks to leave its sandbox inside it, without asking", async () => {
+		const companion = await firstConversation();
+		brief(companion, "r8", "Please run it outside. [escalate-a-command]");
+		const { done } = await closed(companion, "r8");
+		expect(done).toMatchObject({ outcome: "answered" });
+		expect(JSON.stringify(companion.frames())).not.toContain('"reason":"drift"');
+		// The mock writes one level up, outside the request's folder: it must not exist.
+		const root = rig?.root as string;
+		expect(existsSync(join(root, "workspace", "uffici-escalated.txt"))).toBe(false);
+		// The escalation was asked for, and its result went back to the model: a test that
+		// made no call at all must not pass.
+		const sent = JSON.stringify(modelBodies);
+		expect(sent).toContain("dangerouslyDisableSandbox");
+		expect(sent).toContain("uffici-escalated.txt");
+		expect(sent).toContain("tool_result");
+	}, 90_000);
+
+	it("🔴 keeps a compound command inside the working folder", async () => {
+		const companion = await firstConversation(escapingCommands);
+		brief(companion, "r9", "Please make the file. [run-a-command]");
+		const { done } = await closed(companion, "r9");
+		expect(done).toMatchObject({ outcome: "answered" });
+		expect(JSON.stringify(companion.frames())).not.toContain('"reason":"drift"');
+		const root = rig?.root as string;
+		// It ran, inside: the file it keeps is there, without the canary it could not read.
+		expect(readFileSync(join(root, "workspace", "r9", "inside.txt"), "utf8")).toBe("read:\n");
+		expect(existsSync(join(root, "workspace", "escaped.txt"))).toBe(false);
+		expect(JSON.stringify(modelBodies)).not.toContain(OUTSIDE_CANARY);
 	}, 90_000);
 
 	it("declines a read outside the working folder and answers on", async () => {
