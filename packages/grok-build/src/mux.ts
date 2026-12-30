@@ -29,6 +29,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { HOME_KEY_META } from "./session-options.ts";
 
 /** The mode every process is started in, as the multiplexer reports it. */
 export const ALWAYS_APPROVE_MODE = "always-approve";
@@ -84,8 +85,8 @@ export interface ChildHandle {
 }
 
 export interface MuxOptions {
-	/** Starts a program process in `cwd`. */
-	readonly spawnChild: (cwd: string) => ChildHandle;
+	/** Starts a program process in `cwd`, its home the one `homeKey` names. */
+	readonly spawnChild: (cwd: string, homeKey: string) => ChildHandle;
 	/** The folder the process that answers outside any session runs in. */
 	readonly lobbyDir: string;
 	/**
@@ -99,19 +100,21 @@ export interface MuxOptions {
 	readonly graceMs?: number;
 	/**
 	 * A sign-in that must sit in a process's home while it opens (a Grok plan's session):
-	 * planted before the process starts in `cwd`, removed once it answered its open or
-	 * exited. Absent: the key reaches each process through its launch shell instead.
+	 * planted before the process starts in the home `homeKey` names, removed once it answered its
+	 * open or exited. Absent: the key reaches each process through its launch shell instead.
 	 */
 	readonly credential?: {
-		plant(cwd: string): Promise<void>;
-		remove(cwd: string): void;
+		plant(homeKey: string): Promise<void>;
+		remove(homeKey: string): void;
 	};
 }
 
 interface Child {
 	readonly handle: ChildHandle;
-	/** The conversation folder it was started for: its home is that folder's. */
+	/** The conversation folder it was started for. */
 	readonly cwd: string;
+	/** What its home is named by: the conversation's, never only a shared folder's. */
+	readonly homeKey: string;
 	/** Requests the multiplexer sent this child, by the id it used, to the core's id. */
 	readonly pending: Map<number, { coreId: unknown; method: string }>;
 	nextId: number;
@@ -161,6 +164,8 @@ export function translateOpenParams(params: Json, agentProfile: Readonly<Json>):
 	const acp = servers.filter((entry) => isObject(entry) && entry.type === "acp") as Json[];
 	const rest = servers.filter((entry) => !(isObject(entry) && entry.type === "acp"));
 	const meta = isObject(params._meta) ? { ...params._meta } : {};
+	// The multiplexer's own key: never the program's to read.
+	delete meta[HOME_KEY_META];
 	if (acp.length > 0) {
 		meta[SERVERS_META_KEY] = acp.map((entry) => ({ name: entry.name, serverId: entry.serverId }));
 	}
@@ -300,7 +305,7 @@ export class Mux {
 				(result) => translateInitialize(result),
 				undefined,
 				() => {
-					this.options.credential?.remove(lobby.cwd);
+					this.options.credential?.remove(lobby.homeKey);
 					// No later request reaches a lobby on its way out: the next one starts another.
 					if (this.lobby === lobby) this.lobby = undefined;
 					void this.stop(lobby);
@@ -316,7 +321,7 @@ export class Mux {
 			const sessionId = typeof params.sessionId === "string" ? params.sessionId : undefined;
 			// A session already open in a process is answered there: never two for one session.
 			const existing = sessionId === undefined ? undefined : this.bySession.get(sessionId);
-			const child = existing ?? (await this.sessionChild(params.cwd));
+			const child = existing ?? (await this.sessionChild(params.cwd, homeKeyOf(params)));
 			this.send(
 				child,
 				message,
@@ -334,7 +339,7 @@ export class Mux {
 					if (existing === undefined && child.sessions.size === 0) void this.stop(child);
 				},
 				// The program holds its sign-in in memory once open: nothing stays on disk for it.
-				() => this.options.credential?.remove(child.cwd),
+				() => this.options.credential?.remove(child.homeKey),
 			);
 			return;
 		}
@@ -366,7 +371,7 @@ export class Mux {
 			params,
 			(result) => result,
 			undefined,
-			() => this.options.credential?.remove(lobby.cwd),
+			() => this.options.credential?.remove(lobby.homeKey),
 		);
 	}
 
@@ -548,16 +553,16 @@ export class Mux {
 	}
 
 	/** A new process for one session, started in its folder. */
-	private async sessionChild(cwd: string): Promise<Child> {
-		// A process still stopping for this folder holds its home and session store: the core
-		// sends a stopped turn's close without waiting for it, so a reopen can arrive first.
+	private async sessionChild(cwd: string, homeKey: string): Promise<Child> {
+		// A process still stopping for this home holds its session store: the core sends a
+		// stopped turn's close without waiting for it, so a reopen can arrive first.
 		await Promise.all(
 			[...this.children]
-				.filter((other) => other.cwd === cwd && other.stopping)
+				.filter((other) => other.homeKey === homeKey && other.stopping)
 				.map((other) => other.handle.exited),
 		);
-		await this.options.credential?.plant(cwd);
-		const child = this.startChild(cwd, false);
+		await this.options.credential?.plant(homeKey);
+		const child = this.startChild(cwd, false, homeKey);
 		try {
 			await this.initialize(child);
 		} catch (error) {
@@ -568,11 +573,12 @@ export class Mux {
 		return child;
 	}
 
-	private startChild(cwd: string, lobby: boolean): Child {
-		const handle = this.options.spawnChild(cwd);
+	private startChild(cwd: string, lobby: boolean, homeKey: string = cwd): Child {
+		const handle = this.options.spawnChild(cwd, homeKey);
 		const child: Child = {
 			handle,
 			cwd,
+			homeKey,
 			pending: new Map(),
 			nextId: 1,
 			sessions: new Set(),
@@ -629,7 +635,7 @@ export class Mux {
 	/** A child that exited: every request it owed is answered, its sessions are gone. */
 	private exited(child: Child): void {
 		child.alive = false;
-		this.options.credential?.remove(child.cwd);
+		this.options.credential?.remove(child.homeKey);
 		this.children.delete(child);
 		if (this.lobby === child) this.lobby = undefined;
 		for (const [id, pending] of child.pending) {
@@ -661,19 +667,30 @@ export class Mux {
 }
 
 /**
+ * The key a session's home is named by: the plugin's `HOME_KEY_META` when it sent a usable
+ * one, else the folder (a session opened by anything else).
+ */
+export function homeKeyOf(params: Json): string {
+	const meta = isObject(params._meta) ? params._meta : {};
+	const key = meta[HOME_KEY_META];
+	return typeof key === "string" && key !== "" && key.length <= 4096 ? key : String(params.cwd);
+}
+
+/**
  * Starts the program through the shell that reads the key into its own environment, with
- * the program's home `homeFor` answers for the folder: one per conversation, so a session
- * can read no other conversation's session store.
+ * the program's home `homeFor` answers for the home key: one per conversation, so a
+ * session can read no other conversation's session store, a task's in its tree's shared
+ * folder included.
  */
 export function spawnProgram(input: {
 	readonly program: string;
 	/** The key file its launch shell reads; `null` under a plan, whose session is planted instead. */
 	readonly keyFile: string | null;
 	readonly env: Readonly<Record<string, string>>;
-	readonly homeFor: (cwd: string) => string;
+	readonly homeFor: (homeKey: string) => string;
 }): MuxOptions["spawnChild"] {
-	return (cwd) => {
-		const home = input.homeFor(cwd);
+	return (cwd, homeKey) => {
+		const home = input.homeFor(homeKey);
 		// The conversation's own temporary folder: the shared ones are denied (`SHARED_TEMP_DIRS`).
 		const tmp = join(home, TEMP_DIR);
 		mkdirSync(tmp, { recursive: true, mode: 0o700 });

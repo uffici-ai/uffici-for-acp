@@ -11,7 +11,6 @@ import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 
 import { afterEach, describe, expect, it } from "vitest";
-
 import {
 	AGENT_PROFILE_KEY,
 	ALWAYS_APPROVE_MODE,
@@ -31,12 +30,23 @@ import {
 	translateOpen,
 	translateOpenParams,
 } from "../src/mux.ts";
+import { HOME_KEY_META, homeKey, sessionOptions } from "../src/session-options.ts";
 
 type Json = Record<string, unknown>;
 
 const dirs: string[] = [];
 afterEach(() => {
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("the home key (#3952)", () => {
+	it("🔴 is the folder for a conversation in its own folder, and the folder and the task otherwise", () => {
+		const own = { conversationId: "c-1", folder: "/w/conversations/c-1" };
+		const task = { conversationId: "t-1", folder: "/w/conversations/c-1" };
+		expect(homeKey(own)).toBe("/w/conversations/c-1");
+		expect(homeKey(task)).toBe("/w/conversations/c-1#t-1");
+		expect(sessionOptions(task, {})._meta).toEqual({ [HOME_KEY_META]: "/w/conversations/c-1#t-1" });
+	});
 });
 
 describe("the dialect's translation", () => {
@@ -132,6 +142,7 @@ describe("the dialect's translation", () => {
 /** One stand-in process: answers as `behave` says, records what it was sent. */
 interface FakeChild {
 	readonly cwd: string;
+	readonly homeKey: string;
 	readonly received: Json[];
 	send(message: Json): void;
 	exit(): void;
@@ -172,7 +183,7 @@ function rig(
 			}
 		}
 	});
-	const spawnChild = (cwd: string): ChildHandle => {
+	const spawnChild = (cwd: string, homeKey: string): ChildHandle => {
 		const stdin = new PassThrough();
 		const stdout = new PassThrough();
 		const stderr = new PassThrough();
@@ -182,6 +193,7 @@ function rig(
 		});
 		const child: FakeChild = {
 			cwd,
+			homeKey,
 			received: [],
 			killed: undefined,
 			ended: false,
@@ -271,6 +283,7 @@ function rig(
 	return {
 		mux,
 		running,
+		lobbyDir,
 		children,
 		exits,
 		fromMux,
@@ -355,6 +368,21 @@ describe("🔴 the multiplexer's per-process credential", () => {
 		r.input.end();
 		await r.running;
 	});
+
+	it("🔴 plants a task's copy in the home its key names, not in the folder it shares", async () => {
+		const seen: string[] = [];
+		const r = rig(program, { credential: seen });
+		await r.request("initialize", { protocolVersion: 1 });
+		await r.request("session/new", {
+			cwd: "/w/root",
+			mcpServers: [],
+			_meta: { [HOME_KEY_META]: "/w/root#task" },
+		});
+		expect(seen).toContain("plant /w/root#task after 1 children");
+		expect(seen).not.toContain("plant /w/root after 1 children");
+		r.input.end();
+		await r.running;
+	});
 });
 
 describe("the multiplexer", () => {
@@ -368,6 +396,32 @@ describe("the multiplexer", () => {
 		expect(
 			r.fromMux.some((m) => m.method === "session/update" && JSON.stringify(m).includes('"late"')),
 		).toBe(false);
+		r.input.end();
+		await r.running;
+	});
+
+	it("🔴 gives two sessions in one shared folder two homes, by the plugin's home key (#3952)", async () => {
+		const r = rig(program);
+		await r.request("initialize", { protocolVersion: 1 });
+		await r.request("session/new", {
+			cwd: "/w/root",
+			mcpServers: [],
+			_meta: { [HOME_KEY_META]: "/w/root" },
+		});
+		await r.request("session/new", {
+			cwd: "/w/root",
+			mcpServers: [],
+			_meta: { [HOME_KEY_META]: "/w/root#task-1" },
+		});
+		// A session opened with no key keeps the folder's home.
+		await r.request("session/new", { cwd: "/w/other", mcpServers: [] });
+		const sessions = r.children.filter((c) => c.cwd !== r.lobbyDir);
+		expect(sessions.map((c) => c.homeKey)).toEqual(["/w/root", "/w/root#task-1", "/w/other"]);
+		// The key is the multiplexer's: the program never reads it.
+		for (const child of sessions) {
+			const open = child.received.find((m) => m.method === "session/new");
+			expect(JSON.stringify(open)).not.toContain(HOME_KEY_META);
+		}
 		r.input.end();
 		await r.running;
 	});
@@ -691,7 +745,7 @@ describe("a program process", () => {
 			keyFile: null,
 			env: { PATH: process.env.PATH ?? "" },
 			homeFor: () => join(dir, "home"),
-		})(dir);
+		})(dir, dir);
 		let out = "";
 		handle.stdout.on("data", (chunk: Buffer) => {
 			out += chunk.toString();
@@ -714,7 +768,7 @@ describe("a program process", () => {
 			keyFile,
 			env: { PATH: process.env.PATH ?? "" },
 			homeFor: () => join(dir, "home"),
-		})(dir);
+		})(dir, dir);
 		const started = Date.now();
 		await handle.exited;
 		expect(Date.now() - started).toBeLessThan(EXIT_DRAIN_MS + 2_000);

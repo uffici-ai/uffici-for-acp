@@ -383,9 +383,10 @@ describe("the session's mode and options", () => {
 	});
 
 	it("opens on the conversation's folder through the ACP seam", () => {
-		expect(sessionOptions({ folder: "/w/c" } as never, {} as never)).toEqual({
+		expect(sessionOptions({ conversationId: "c", folder: "/w/c" }, {} as never)).toEqual({
 			toolSeam: TOOL_SEAM,
 			cwd: "/w/c",
+			_meta: { "uffici/homeKey": "/w/c" },
 		});
 	});
 });

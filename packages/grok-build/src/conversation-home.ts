@@ -1,8 +1,8 @@
 /**
  * One program home per conversation. The program keeps its session store in its home and
  * lets a session read that home, so two conversations sharing one would let either read
- * the other's history. Each conversation's folder gets its own, named by a digest of the
- * folder's path, holding a fresh copy of the instance's three files on every start.
+ * the other's history. Each conversation gets its own, named by a digest of its home key
+ * (its folder's path, or the shared folder and a task's id), holding a fresh copy of the instance's three files on every start.
  */
 
 import { createHash } from "node:crypto";
@@ -53,22 +53,25 @@ function openFolders(dir: string): void {
 	}
 }
 
-/** The home's name for a conversation's folder: 16 hex of the path's sha256. */
-export function homeName(cwd: string): string {
-	return createHash("sha256").update(cwd).digest("hex").slice(0, 16);
+/**
+ * The home's name for a conversation: 16 hex of the sha256 of its home key — its folder's
+ * path, or for a task in its tree's shared folder the folder and the task's id (#3952).
+ */
+export function homeName(homeKey: string): string {
+	return createHash("sha256").update(homeKey).digest("hex").slice(0, 16);
 }
 
-/** The home for a conversation's folder, under the instance folder. */
-export function homePath(instanceHome: string, cwd: string): string {
-	return join(instanceHome, HOMES_DIR, homeName(cwd));
+/** The home for a conversation's home key, under the instance folder. */
+export function homePath(instanceHome: string, homeKey: string): string {
+	return join(instanceHome, HOMES_DIR, homeName(homeKey));
 }
 
 /**
  * The conversation's home, ready for a process: created owner-only, the template's files
  * copied over whatever was there, and the program's leftover markers removed.
  */
-export function prepareHome(instanceHome: string, cwd: string): string {
-	const home = homePath(instanceHome, cwd);
+export function prepareHome(instanceHome: string, homeKey: string): string {
+	const home = homePath(instanceHome, homeKey);
 	mkdirSync(home, { recursive: true, mode: 0o700 });
 	for (const name of TEMPLATE_FILES) {
 		copyFileSync(join(instanceHome, TEMPLATE_DIR, name), join(home, name));

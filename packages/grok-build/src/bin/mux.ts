@@ -25,7 +25,7 @@ const mux = new Mux({
 		program,
 		keyFile: plan ? null : keyFile,
 		env,
-		homeFor: (cwd) => prepareHome(instanceHome, cwd),
+		homeFor: (key) => prepareHome(instanceHome, key),
 	}),
 	lobbyDir: join(instanceHome, LOBBY_DIR),
 	agentProfile: AGENT_PROFILE,
@@ -36,10 +36,10 @@ const mux = new Mux({
 		? {}
 		: {
 				credential: {
-					plant: async (cwd: string) => {
-						await session.plant(homePath(instanceHome, cwd));
+					plant: async (homeKey: string) => {
+						await session.plant(homePath(instanceHome, homeKey));
 					},
-					remove: (cwd: string) => PlanSession.remove(homePath(instanceHome, cwd)),
+					remove: (homeKey: string) => PlanSession.remove(homePath(instanceHome, homeKey)),
 				},
 			}),
 });
