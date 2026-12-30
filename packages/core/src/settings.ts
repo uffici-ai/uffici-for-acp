@@ -564,6 +564,16 @@ export class SettingsApplier {
 			this.options.report();
 			return;
 		}
+		// A start the new block's sign-in alone stopped keeps the new block: the old one's
+		// start would settle the old sign-in back, and the person signs in for the new one
+		// (#3972 review). The instance waits, not signed in, until they do.
+		if (result.reason === "sign_in_required") {
+			state.commitApply();
+			await state.persistKept().catch(() => undefined);
+			this.logApplied(block.revision, false, waitedMs, changed, validated);
+			this.options.report();
+			return;
+		}
 		log.warn("acp.settings_restart_failed", {
 			event: "acp.settings_restart_failed",
 			reason: result.reason ?? "not_started",

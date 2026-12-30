@@ -55,6 +55,9 @@
 	"doctor": {
 		"command": ["node", "${pluginDir}/doctor.js", "${instanceHome}", "${dataDir}"]
 	},
+	"uninstall": {
+		"command": ["node", "${pluginDir}/uninstall.js", "${instanceHome}", "${dataDir}"]
+	},
 	"notice": "NOTICE.txt",
 	"instanceHome": "instances/grok-build",
 	"denyRoots": ["~/.codex", "~/.claude", "~/.grok"],
@@ -80,6 +83,14 @@
 			"type": "enum",
 			"values": ["uffici", "none"],
 			"default": "uffici",
+			"group": "general",
+			"restart": true
+		},
+		{
+			"key": "signIn",
+			"type": "enum",
+			"values": ["apiKey", "grokPlan"],
+			"default": "apiKey",
 			"group": "general",
 			"restart": true
 		}

@@ -148,6 +148,8 @@ function rig(
 		graceMs?: number;
 		/** On its input closing, the process says one more update and lingers this long. */
 		lingerMs?: number;
+		/** What each plant and removal of a process's credential saw, in order. */
+		credential?: string[];
 	} = {},
 ) {
 	const lobbyDir = join(mkdtempSync(join(tmpdir(), "grok-mux-")), "lobby");
@@ -234,6 +236,19 @@ function rig(
 		output,
 		errorOutput,
 		...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
+		...(options.credential === undefined
+			? {}
+			: {
+					credential: {
+						plant: async (cwd: string) => {
+							await new Promise((resolve) => setTimeout(resolve, 5));
+							options.credential?.push(`plant ${cwd} after ${children.length} children`);
+						},
+						remove: (cwd: string) => {
+							options.credential?.push(`remove ${cwd}`);
+						},
+					},
+				}),
 	});
 	const running = mux.run();
 	let nextId = 100;
@@ -313,6 +328,34 @@ const program: Behave = (child, message) => {
 			if (id !== undefined) child.send({ jsonrpc: "2.0", id, result: { echoed: message.method } });
 	}
 };
+
+describe("🔴 the multiplexer's per-process credential", () => {
+	it("plants it before each process starts and removes it once the process answered its open", async () => {
+		const seen: string[] = [];
+		const r = rig(program, { credential: seen });
+		await Promise.all([
+			r.request("initialize", { protocolVersion: 1 }),
+			r.request("authenticate", {}),
+		]);
+		const lobby = r.children[0]?.cwd as string;
+		expect(r.children).toHaveLength(1);
+		expect(seen.slice(0, 2)).toEqual([`plant ${lobby} after 0 children`, `remove ${lobby}`]);
+		await r.request("session/new", { cwd: "/w/a", mcpServers: [] });
+		expect(seen).toContain("plant /w/a after 1 children");
+		expect(seen.indexOf("remove /w/a")).toBeGreaterThan(
+			seen.indexOf("plant /w/a after 1 children"),
+		);
+		seen.length = 0;
+		await r.request("session/close", { sessionId: "s-/w/a" });
+		expect(seen).toContain("remove /w/a");
+		// A lobby request after the open: its copy goes with its answer too (#3972 review).
+		seen.length = 0;
+		await r.request("authenticate", {});
+		expect(seen.at(-1)).toMatch(/^remove .*lobby$/);
+		r.input.end();
+		await r.running;
+	});
+});
 
 describe("the multiplexer", () => {
 	it("answers a close only once the session's process has gone, and relays nothing it says on its way out", async () => {
@@ -637,6 +680,26 @@ describe("the multiplexer", () => {
 });
 
 describe("a program process", () => {
+	it("🔴 starts with no key shell under a plan, the program run directly", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "grok-spawn-"));
+		dirs.push(dir);
+		const program = join(dir, "grok");
+		writeFileSync(program, '#!/bin/sh\nprintf "%s|%s" "$0" "${XAI_API_KEY-unset}"\n');
+		chmodSync(program, 0o755);
+		const handle = spawnProgram({
+			program,
+			keyFile: null,
+			env: { PATH: process.env.PATH ?? "" },
+			homeFor: () => join(dir, "home"),
+		})(dir);
+		let out = "";
+		handle.stdout.on("data", (chunk: Buffer) => {
+			out += chunk.toString();
+		});
+		await handle.exited;
+		expect(out).toBe(`${program}|unset`);
+	});
+
 	it("counts as gone soon after it exits, even while a command it left running holds its output", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "grok-spawn-"));
 		dirs.push(dir);

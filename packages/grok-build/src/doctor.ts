@@ -14,7 +14,13 @@ import {
 } from "@uffici-for-acp/core";
 import { runningDriftDoctorLine } from "@uffici-for-acp/core/kit";
 
-import { hasKeyFile, homePaths, readRecordedDrift } from "./home.ts";
+import { hasKeyFile, homePaths, readRecordedDrift, signInMethodOf } from "./home.ts";
+import {
+	hasPlanSession,
+	PLAN_SIGN_OUT_REMEDY,
+	planRefused,
+	planSignOutFailed,
+} from "./plan-session.ts";
 import { MACHINE_POLICY_SENTENCE, machinePolicy } from "./policy.ts";
 import { pinnedVersion, programState } from "./program.ts";
 import { SANDBOX_CHECK_EXIT } from "./steps/sandbox-check.ts";
@@ -45,6 +51,30 @@ export function manifestFailureSentence(pluginDir: string, code: number): string
 	return undefined;
 }
 
+/** A plan's sign-in Uffici could not end at xAI: the person ends it there. */
+const SIGN_OUT_FAILED_LINE = {
+	ok: false,
+	text: `sign-in: the Grok plan's sign-in could not be ended. ${PLAN_SIGN_OUT_REMEDY}`,
+};
+
+/** The sign-in line under a Grok plan: never a token, an address or a name. */
+function planSignInLine(instance: Instance): { ok: boolean; text: string } {
+	if (planSignOutFailed(instance.home)) return SIGN_OUT_FAILED_LINE;
+	if (!hasPlanSession(instance.home)) {
+		return { ok: false, text: "sign-in: no Grok plan sign-in. Run uffici sign-in" };
+	}
+	if (planRefused(instance.home)) {
+		return {
+			ok: false,
+			text: "sign-in: the Grok plan's sign-in has ended. Run uffici sign-in again",
+		};
+	}
+	const state = readInstanceReport(instance.dataDir)?.signInState;
+	return state === "not_signed_in"
+		? { ok: false, text: "sign-in: the Grok plan's sign-in was refused. Run uffici sign-in again" }
+		: { ok: true, text: "sign-in: a Grok plan (a personal subscription), kept on this machine" };
+}
+
 export function grokDoctorLines(options: GrokDoctorOptions): readonly DoctorLine[] {
 	return [
 		{
@@ -62,6 +92,8 @@ export function grokDoctorLines(options: GrokDoctorOptions): readonly DoctorLine
 		{
 			id: "sign_in",
 			run: async (instance) => {
+				if (signInMethodOf(instance) === "grokPlan") return planSignInLine(instance);
+				if (planSignOutFailed(instance.home)) return SIGN_OUT_FAILED_LINE;
 				if (!hasKeyFile(instance))
 					return { ok: false, text: "sign-in: no key. Run uffici sign-in" };
 				const state = readInstanceReport(instance.dataDir)?.signInState;

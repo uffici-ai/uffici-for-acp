@@ -413,6 +413,13 @@ export interface HarnessPackage {
 	checkBeforePrompt(instance: Instance): Promise<PromptCheck>;
 	/** After every open: brings the session's own options in line with the settings in force; never a mode. */
 	alignSession(session: HarnessSession): Promise<void>;
+	/**
+	 * Before every prompt, after the open checks: whether this open session must be closed and
+	 * opened again first, for a harness whose process holds something that ages (a sign-in
+	 * held only in memory). The core closes it and opens the conversation's next session the
+	 * way it opens any other: by its history, every open check run again. Absent: never.
+	 */
+	reopenBeforePrompt?: (session: HarnessSession) => boolean;
 	/** The platform's tools the core must not present to this instance's sessions. */
 	withheldPlatformTools(instance: Instance): readonly string[];
 	/** How long one turn may run: a fixed number of the package, never a setting. */
@@ -420,8 +427,13 @@ export interface HarnessPackage {
 
 	// Sign-in and the model.
 
-	/** Whether the instance can reach its model provider as itself; never a credential. */
-	signInState(instance: Instance): Promise<SignInState>;
+	/**
+	 * Whether the instance can reach its model provider as itself; never a credential. The
+	 * start checks pass the settings about to start, so a package whose sign-in method is a
+	 * setting answers for THAT method (and may settle it first); every other caller passes
+	 * none and reads what the last start wrote.
+	 */
+	signInState(instance: Instance, settings?: Settings): Promise<SignInState>;
 	/** The model's context window, or a thrown "unavailable"; never an invented number. */
 	contextWindowTokens(instance: Instance): Promise<number>;
 	/**
@@ -441,9 +453,16 @@ export interface HarnessPackage {
 	 * Called only while the adapter is stopped, with the instance it runs in. A package
 	 * whose harness keeps sessions in a shared store removes the whole store and answers
 	 * `"store"` (#3427): every session of the instance is then gone, and the core opens
-	 * each conversation's next session fresh, from Uffici's transcript.
+	 * each conversation's next session fresh, from Uffici's transcript. `kept` names every
+	 * session a conversation still holds at the call (never `sessionId`): a package whose
+	 * sessions share a place with another session decides by it, never by what it finds on
+	 * disk, so a session nobody holds never keeps a removal partial (#3980).
 	 */
-	removeSession(sessionId: string, instance: Instance): Promise<"store" | undefined | void>;
+	removeSession(
+		sessionId: string,
+		instance: Instance,
+		kept: ReadonlySet<string>,
+	): Promise<"store" | undefined | void>;
 	/**
 	 * Called last by the core's turn end, after the cancel and the pending answers.
 	 * Answering `"close"` asks the core to close the session once the turn's prompt has
@@ -520,6 +539,7 @@ export const PACKAGE_MEMBERS = [
 	"settingsInForce",
 	"checkBeforePrompt",
 	"alignSession",
+	"reopenBeforePrompt",
 	"withheldPlatformTools",
 	"turnLimitMs",
 	"signInState",

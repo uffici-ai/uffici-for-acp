@@ -28,6 +28,7 @@ export const STEP_BUNDLES: Readonly<Record<string, string>> = {
 	"sign-in.js": "sign-in.ts",
 	"file-guard.js": "file-guard.ts",
 	"mux.js": "mux.ts",
+	"uninstall.js": "uninstall.ts",
 };
 
 /** The staged directory of `kind` under `out`. */

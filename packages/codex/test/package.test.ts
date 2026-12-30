@@ -47,6 +47,7 @@ const IMPLEMENTED: readonly string[] = [
 	"ignoredNotifications",
 	"checkBeforePrompt",
 	"alignSession",
+	"reopenBeforePrompt",
 	"turnLimitMs",
 	"signInState",
 	"contextWindowTokens",

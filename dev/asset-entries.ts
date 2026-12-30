@@ -51,6 +51,7 @@ export const ASSET_ENTRIES: Readonly<Record<string, readonly string[]>> = {
 		"sandbox-check.js",
 		"doctor.js",
 		"sign-in.js",
+		"uninstall.js",
 		"SIGN-IN-NOTICE.txt",
 		"prepare-linux-sandbox.sh",
 		"LICENSE",

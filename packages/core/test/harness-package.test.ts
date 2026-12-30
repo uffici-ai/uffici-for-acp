@@ -37,6 +37,7 @@ const OPTIONAL_MEMBERS: readonly string[] = [
 	"modelCatalog",
 	"restartsMessage",
 	"adapterStarted",
+	"reopenBeforePrompt",
 ];
 // biome-ignore lint/complexity/noBannedTypes: the empty object is what an optional member would admit.
 const newMembersAreOptional: {} extends Pick<HarnessPackage, "restartsMessage" | "adapterStarted">

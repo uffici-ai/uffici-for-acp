@@ -116,12 +116,17 @@ describe("the settings", () => {
 		expect(config).toContain(`profile = "${SANDBOX_PROFILE}"`);
 		expect(config).toContain("disable_web_search = true");
 		expect(config).toContain('default = "grok-4.6"');
-		const sandbox = buildSandboxToml({ keyFile: '/home/a "b"/api-key' });
-		expect(sandbox).toContain('deny = ["/home/a \\"b\\"/api-key", "/tmp", "/var/tmp"]');
-		expect(sandbox).toContain("restrict_network = true");
-		expect(Object.keys(programFiles(DEFAULT_SETTINGS, { keyFile: "/k" })).sort()).toEqual(
-			[...TEMPLATE_FILES].sort(),
+		const sandbox = buildSandboxToml({
+			keyFile: '/home/a "b"/api-key',
+			planDir: "/home/p/grok-plan",
+		});
+		expect(sandbox).toContain(
+			'deny = ["/home/a \\"b\\"/api-key", "/home/p/grok-plan", "/tmp", "/var/tmp"]',
 		);
+		expect(sandbox).toContain("restrict_network = true");
+		expect(
+			Object.keys(programFiles(DEFAULT_SETTINGS, { keyFile: "/k", planDir: "/p" })).sort(),
+		).toEqual([...TEMPLATE_FILES].sort());
 	});
 
 	it("gives the session's agent the shell and file tools alone", () => {
@@ -132,7 +137,7 @@ describe("the settings", () => {
 
 	it("declares the manifest's settings", () => {
 		expect(SETTINGS_DECLARATION.map((setting) => setting.key).sort()).toEqual(
-			["model", "reasoningEffort", "tools.webSearch"].sort(),
+			["model", "reasoningEffort", "signIn", "tools.webSearch"].sort(),
 		);
 	});
 });

@@ -243,18 +243,20 @@ describe("approvals() (requirement 16)", () => {
  */
 function seam(state: HarnessSettingsState) {
 	const starts: Record<string, unknown>[] = [];
-	let waiting: { promise: Promise<StartResult>; finish: (started: boolean) => void } | undefined;
+	let waiting:
+		| { promise: Promise<StartResult>; finish: (started: boolean, reason?: string) => void }
+		| undefined;
 	let asked = 0;
 	let inFlight = 0;
 	const restartSeam: RestartSeam = {
 		restartAdapter: () => {
 			asked += 1;
 			if (waiting === undefined) {
-				let finish!: (started: boolean) => void;
+				let finish!: (started: boolean, reason?: string) => void;
 				const promise = new Promise<StartResult>((resolve) => {
-					finish = (started) => {
+					finish = (started, reason = "drift") => {
 						starts.push(state.current());
-						resolve(started ? { started: true } : { started: false, reason: "drift" });
+						resolve(started ? { started: true } : ({ started: false, reason } as StartResult));
 					};
 				});
 				waiting = { promise, finish };
@@ -271,10 +273,10 @@ function seam(state: HarnessSettingsState) {
 		},
 		pendingCount: () => (waiting === undefined ? 0 : 1),
 		asked: () => asked,
-		answer: (started: boolean) => {
+		answer: (started: boolean, reason?: string) => {
 			const current = waiting;
 			waiting = undefined;
-			current?.finish(started);
+			current?.finish(started, reason);
 		},
 	};
 }
@@ -503,6 +505,25 @@ describe("the applier (requirements 3, 4, 6, 7, 9, 18)", () => {
 		expect(report.revision).toBe(2);
 		expect(report.keys.model).toEqual({ state: "refused", reason: "no_effect", value: "b" });
 		expect(report.keys.approvals).toEqual({ state: "in_force", value: "never" });
+		expect(state.heldRevision).toBe(2);
+	});
+
+	it("🔴 keeps a block whose start the sign-in alone stopped, and starts no old block (#3972 review)", async () => {
+		const dir = tempDir();
+		const state = new HarnessSettingsState(DECLARATION, dir);
+		state.boot({ block: block(1, { model: "b" }), source: "companion" });
+		await state.persistKept();
+		const restart = seam(state);
+		const made = applier(state, restart.restartSeam);
+		made.applier.receive(frame(2, { model: "c" }));
+		await flush();
+		restart.answer(false, "sign_in_required");
+		await made.applier.idle;
+		expect(restart.starts).toEqual([{ model: "c", folders: [], approvals: "never" }]);
+		expect(restart.asked()).toBe(1);
+		expect(state.current().model).toBe("c");
+		expect(state.inForceSettings().model).toBe("c");
+		expect(readKeptSettings(dir)?.revision).toBe(2);
 		expect(state.heldRevision).toBe(2);
 	});
 

@@ -9,13 +9,17 @@
  * only its working folder, the system's folders and its own home, and writes only its
  * working folder, its session store and the temporary folders. Its web tools, its server
  * side search, its memory, its subagents, its workflows, its telemetry and every other
- * vendor's discovery are off.
+ * vendor's discovery are off, and so are the connectors a Grok account brings along
+ * (`managed_mcps`): a plan's session would otherwise hand the agent the person's own.
  */
 
 /** The values the manifest offers, and the defaults. */
 export const MODEL_VALUES = ["grok-4.6", "grok-4.5"] as const;
 export const EFFORT_VALUES = ["low", "medium", "high", "xhigh"] as const;
 export const WEB_SEARCH_VALUES = ["uffici", "none"] as const;
+/** How the instance signs in: an xAI API key (recommended), or a person's Grok plan. */
+export const SIGN_IN_VALUES = ["apiKey", "grokPlan"] as const;
+export type SignInMethod = (typeof SIGN_IN_VALUES)[number];
 
 /** The efforts each model takes, as the program's own catalog lists them. */
 export const MODEL_EFFORTS: Readonly<Record<(typeof MODEL_VALUES)[number], readonly string[]>> = {
@@ -27,12 +31,14 @@ export interface GrokSettings {
 	readonly model: (typeof MODEL_VALUES)[number];
 	readonly reasoningEffort: (typeof EFFORT_VALUES)[number];
 	readonly "tools.webSearch": (typeof WEB_SEARCH_VALUES)[number];
+	readonly signIn: SignInMethod;
 }
 
 export const DEFAULT_SETTINGS: GrokSettings = {
 	model: "grok-4.6",
 	reasoningEffort: "high",
 	"tools.webSearch": "uffici",
+	signIn: "apiKey",
 };
 
 /** A block a start cannot take: its message names the key, never a value. */
@@ -53,6 +59,7 @@ export function grokSettings(block: Readonly<Record<string, unknown>>): GrokSett
 		model: oneOf("model", read("model"), MODEL_VALUES),
 		reasoningEffort: oneOf("reasoningEffort", read("reasoningEffort"), EFFORT_VALUES),
 		"tools.webSearch": oneOf("tools.webSearch", read("tools.webSearch"), WEB_SEARCH_VALUES),
+		signIn: oneOf("signIn", read("signIn"), SIGN_IN_VALUES),
 	};
 }
 
@@ -113,6 +120,8 @@ export const AGENT_PROFILE = {
 export interface InstancePlace {
 	/** The key file, outside every program home: the profile denies it besides. */
 	readonly keyFile: string;
+	/** The plan's session folder, outside every program home: denied the same way. */
+	readonly planDir: string;
 }
 
 /**
@@ -128,6 +137,21 @@ function tomlString(value: string): string {
 }
 
 /**
+ * How the program authenticates. Under a plan, ONLY the session Uffici planted: never an
+ * API key from any environment, so a plan's instance never spends a key by mistake.
+ */
+function authBody(settings: GrokSettings): string {
+	return settings.signIn === "grokPlan"
+		? `[auth]
+preferred_method = "oidc"
+disable_api_key_auth = true
+`
+		: `[auth]
+preferred_method = "api_key"
+`;
+}
+
+/**
  * The switches pinned both in the configuration and in the requirements file, so no
  * environment variable, flag or project file of the program moves them.
  */
@@ -139,9 +163,7 @@ default = ${tomlString(settings.model)}
 default_reasoning_effort = ${tomlString(effectiveEffort(settings))}
 max_retries = ${MAX_MODEL_RETRIES}
 
-[auth]
-preferred_method = "api_key"
-
+${authBody(settings)}
 [cli]
 auto_update = false
 use_leader = false
@@ -164,6 +186,10 @@ ask_user_question = false
 session_search = false
 mcp_recursive_config_watch = false
 remember_mode = false
+
+[managed_mcps]
+enabled = false
+gateway_tools_enabled = false
 
 [memory]
 enabled = false
@@ -233,12 +259,13 @@ export const SHARED_TEMP_DIRS = ["/tmp", "/var/tmp"] as const;
 /**
  * The sandbox profile: the program's `strict` (reads its folder, the system's folders
  * and its own home; writes its folder, its session store and its temporary folder), its
- * commands' network off, and the key file and the shared temporary folders denied. A
+ * commands' network off, and the key file, the plan's session folder and the shared
+ * temporary folders denied. A
  * denied path makes the program refuse to start rather than run unconfined where the
  * sandbox cannot apply.
  */
 export function buildSandboxToml(place: InstancePlace): string {
-	const deny = [place.keyFile, ...SHARED_TEMP_DIRS].map(tomlString).join(", ");
+	const deny = [place.keyFile, place.planDir, ...SHARED_TEMP_DIRS].map(tomlString).join(", ");
 	return `[profiles.${SANDBOX_PROFILE}]
 extends = "strict"
 restrict_network = true

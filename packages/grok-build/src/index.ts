@@ -38,13 +38,15 @@ import {
 	clearInstance,
 	detectDrift,
 	type HomeOptions,
-	hasKeyFile,
+	hasSignIn,
 	layoutHome,
 	recordRunningDrift,
 	removeConversationHome,
+	settleSignIn,
 	start,
 } from "./home.ts";
 import { modeConfirmed } from "./mode.ts";
+import { PLAN_REOPEN_AFTER_MS, planRefused } from "./plan-session.ts";
 import {
 	PROGRAM_CHANGED_SENTENCE,
 	pinnedVersion,
@@ -87,6 +89,11 @@ export const GROK_DOCTOR_LINES: readonly DoctorLine[] = grokDoctorLines({
 
 export function createGrokPackage(options: HomeOptions & { readonly now?: () => number }) {
 	const signIn = new SignInTracker(options.now);
+	const now = options.now ?? Date.now;
+	/** When each open session's process opened, by session id. */
+	const opened = new Map<string, number>();
+	/** When a turn under the plan last failed its sign-in: sessions opened before it reopen. */
+	let reopenFrom: number | undefined;
 	let inForce: GrokSettings = DEFAULT_SETTINGS;
 	let served: Instance | undefined;
 	let alignment: Alignment | undefined;
@@ -110,11 +117,14 @@ export function createGrokPackage(options: HomeOptions & { readonly now?: () => 
 			const command = await start(instance, env, settings, options);
 			inForce = grokSettings(settings);
 			alignment = undefined;
+			opened.clear();
+			reopenFrom = undefined;
 			served = instance;
 			return command;
 		},
 		// Called only while the program is stopped: every program home and the key, by name.
-		clearInstance: async (instance: Instance) => clearInstance(instance),
+		// A plan's session is revoked at the issuer first, a failure recorded for the doctor.
+		clearInstance: async (instance: Instance) => clearInstance(instance, options),
 		layoutHome: async (instance: Instance) => layoutHome(instance, options),
 		// The program's memory and its instruction files are off in the agent profile and the config.
 		disableOwnMemory: async (_instance: Instance) => {},
@@ -169,21 +179,43 @@ export function createGrokPackage(options: HomeOptions & { readonly now?: () => 
 		settingsInForce: (_instance: Instance) => grokSettingsInForce(inForce, alignment),
 		checkBeforePrompt: async (_instance: Instance) => ({ restart: false, changed: [] }),
 		alignSession: async (session: HarnessSession) => {
+			// Every open is a new program process holding a token planted just before it.
+			opened.set(session.sessionId, now());
 			alignment = await alignSessionOptions(session, inForce);
+		},
+		// 🔴 A plan's access token lives in the process's memory alone: a session open past
+		// `PLAN_REOPEN_AFTER_MS` is closed and opened again, in a new process with a fresh token.
+		reopenBeforePrompt: (session: HarnessSession) => {
+			if (inForce.signIn !== "grokPlan") return false;
+			const at = opened.get(session.sessionId);
+			if (at === undefined) return false;
+			// A turn the plan's token failed reopens every session opened before it (#3972
+			// review): a renewal that could not reach the issuer planted a short-lived token.
+			if (reopenFrom !== undefined && at <= reopenFrom) return true;
+			return now() - at >= PLAN_REOPEN_AFTER_MS;
 		},
 		withheldPlatformTools: (_instance: Instance) => withheldFor(inForce),
 		turnLimitMs: () => TURN_LIMIT_MS,
-		// No key file is not signed in; else what the last turn answered.
-		signInState: async (instance: Instance) =>
-			hasKeyFile(instance) ? signIn.state(instance.dataDir) : ("not_signed_in" as const),
+		// No key file or plan session, or one the issuer refused, is not signed in; else what
+		// the last turn answered.
+		// 🔴 With the settings about to start, the method is settled first (written, and a plan
+		// left behind ended at the issuer), so a fresh plan instance and a refused plan moved
+		// back to a key are each judged by the method they start with.
+		signInState: async (instance: Instance, settings?: Settings) => {
+			if (settings !== undefined) await settleSignIn(instance, settings, options);
+			return hasSignIn(instance) && !planRefused(instance.home)
+				? signIn.state(instance.dataDir)
+				: ("not_signed_in" as const);
+		},
 		contextWindowTokens: async (_instance: Instance) =>
 			Math.floor(0.95 * CONTEXT_WINDOW_TOKENS[inForce.model]),
 		// The program offers no title method: it titles a session with one request to the same
 		// model the turn uses, which the mock answers and a real run pays for as a short call.
 		beforeFirstPrompt: async (_session: HarnessSession) => {},
-		// Each conversation has its own program home: only that one goes.
-		removeSession: async (sessionId: string, instance: Instance) => {
-			removeConversationHome(instance, sessionId);
+		// Each conversation has its own program home: that one goes, or only the session's
+		// own directory while the conversation keeps a newer session there (#3980).
+		removeSession: async (sessionId: string, instance: Instance, kept: ReadonlySet<string>) => {
+			removeConversationHome(instance, sessionId, kept);
 			return undefined;
 		},
 		stopTurn: async (_session: HarnessSession) => "close" as const,
@@ -195,8 +227,10 @@ export function createGrokPackage(options: HomeOptions & { readonly now?: () => 
 		},
 		classifyFailure: (turn: TurnOutcome) => {
 			const kind = classifyFailure(turn);
-			if (kind === "not_signed_in" || kind === "sign_in_expired") signIn.refused(served?.dataDir);
-			else if (kind === null) signIn.opened(served?.dataDir);
+			if (kind === "not_signed_in" || kind === "sign_in_expired") {
+				signIn.refused(served?.dataDir);
+				if (inForce.signIn === "grokPlan") reopenFrom = now();
+			} else if (kind === null) signIn.opened(served?.dataDir);
 			return kind;
 		},
 		activityKind: createActivityReader(),

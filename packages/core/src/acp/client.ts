@@ -525,12 +525,15 @@ export class AcpClient {
 		if (!drift.ok) return drift;
 		// #3421 requirement 7: what the drift check read at this start, for every later hello.
 		this.startDrift = drift.value;
-		const signIn = await runCheck(() => this.pkg.signInState(instance), "home");
+		// One read of the settings for the whole start: the sign-in is judged by exactly the
+		// settings the start then builds from (#3972 review).
+		const settings = this.settings.forStart();
+		const signIn = await runCheck(() => this.pkg.signInState(instance, settings), "home");
 		if (!signIn.ok) return signIn;
 		if (signIn.value === "not_signed_in") return { ok: false, reason: "sign_in_required" };
 		let command: Awaited<ReturnType<HarnessPackage["start"]>>;
 		try {
-			command = await this.pkg.start(instance, this.options.env, this.settings.forStart());
+			command = await this.pkg.start(instance, this.options.env, settings);
 		} catch (thrown) {
 			if (thrown instanceof InstanceNotReady) {
 				return {
@@ -864,9 +867,11 @@ export class AcpClient {
 	 * fresh — never a resume that fails and owes a removal of the NEW store.
 	 */
 	private async removeOwed(removed: string[]): Promise<void> {
+		const kept = new Set(this.store.all().map(([, entry]) => entry.sessionId));
 		for (const sessionId of this.store.owed()) {
+			kept.delete(sessionId);
 			try {
-				const scope = await this.pkg.removeSession(sessionId, this.instance());
+				const scope = await this.pkg.removeSession(sessionId, this.instance(), kept);
 				if (scope === "store") {
 					removed.push(...this.store.owed());
 					this.wholeStoreRemoved = true;
@@ -1559,6 +1564,11 @@ export class AcpClient {
 			await (this.gate?.released ?? this.restartDone);
 		}
 		if (!session.isOpen) throw new SessionGone();
+		if (this.pkg.reopenBeforePrompt?.(session) === true) {
+			this.log.info("acp.session_reopened", { event: "acp.session_reopened" });
+			await this.closeSession(session);
+			throw new SessionGone();
+		}
 		await this.refreshTools(session);
 		await this.prepare(session.conversation.folder, stats);
 		if (!(await this.confirm(session, stats))) {

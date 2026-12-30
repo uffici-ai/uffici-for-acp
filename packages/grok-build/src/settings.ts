@@ -98,6 +98,7 @@ export function grokSettingsInForce(
 				? { state: "in_force", value: settings.reasoningEffort }
 				: { state: "refused", reason: "not_offered", value: settings.reasoningEffort },
 			"tools.webSearch": { state: "in_force", value: settings["tools.webSearch"] },
+			signIn: { state: "in_force", value: settings.signIn },
 		},
 	};
 }

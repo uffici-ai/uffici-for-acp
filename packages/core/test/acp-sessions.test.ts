@@ -346,7 +346,15 @@ describe("which session takes a brief", () => {
 
 	it("starts fresh after a resume that errors otherwise, removing the old session through a restart", async () => {
 		const removed: string[] = [];
-		rig = await AcpRig.start({ pkg: { removeSession: async (id) => void removed.push(id) } });
+		const keptAt: string[][] = [];
+		rig = await AcpRig.start({
+			pkg: {
+				removeSession: async (id, _instance, kept) => {
+					removed.push(id);
+					keptAt.push([...kept]);
+				},
+			},
+		});
 		const current = rig;
 		const restart = vi.spyOn(current.client, "restartAdapter");
 		await current.brief("r1", { conversationId: "c1" });
@@ -363,6 +371,9 @@ describe("which session takes a brief", () => {
 		expect(current.ack("r2")[0]).toMatchObject({ session: "fresh" });
 		await until(() => removed.length === 1);
 		expect(removed).toEqual([old]);
+		// #3980: the conversation's new session is named as kept, never the one removed.
+		expect(keptAt).toEqual([[sessionOf(current, "c1")]]);
+		expect(sessionOf(current, "c1")).not.toBe(old);
 		expect(restart).toHaveBeenCalledTimes(1);
 	});
 });
@@ -370,7 +381,15 @@ describe("which session takes a brief", () => {
 describe("a release", () => {
 	it("with no open request closes and removes the session, and the next brief is new", async () => {
 		const removed: string[] = [];
-		rig = await AcpRig.start({ pkg: { removeSession: async (id) => void removed.push(id) } });
+		const keptAt: string[][] = [];
+		rig = await AcpRig.start({
+			pkg: {
+				removeSession: async (id, _instance, kept) => {
+					removed.push(id);
+					keptAt.push([...kept]);
+				},
+			},
+		});
 		const current = rig;
 		await current.brief("r1", { conversationId: "c1" });
 		await current.closed("r1");
@@ -383,6 +402,8 @@ describe("a release", () => {
 		});
 		await until(() => removed.length === 1);
 		expect(removed).toEqual([old]);
+		// #3980: a released conversation keeps no session, so the package removes it whole.
+		expect(keptAt).toEqual([[]]);
 		expect(current.agent.calls("session/close")).toHaveLength(1);
 		await until(() => current.store.owed().length === 0);
 		expect(current.store.get("c1")).toBeUndefined();
@@ -599,6 +620,52 @@ describe("the checks around every open and prompt", () => {
 			"pkg:confirmMode",
 			"acp:session/prompt",
 		]);
+	});
+
+	it("closes and reopens a session before the prompt when reopenBeforePrompt asks, the adapter left running", async () => {
+		const asked: string[] = [];
+		let reopen = false;
+		rig = await traced({
+			pkg: {
+				reopenBeforePrompt: (session) => {
+					asked.push(session.sessionId);
+					const answer = reopen;
+					reopen = false;
+					return answer;
+				},
+			},
+		});
+		const current = rig;
+		const restart = vi.spyOn(current.client, "restartAdapter");
+		await current.brief("r1", { conversationId: "c1" });
+		await current.closed("r1");
+		const first = sessionOf(current, "c1");
+		reopen = true;
+		await current.brief("r2", { conversationId: "c1" });
+		await current.closed("r2");
+		expect(restart).not.toHaveBeenCalled();
+		expect(current.agent.pids).toHaveLength(1);
+		expect(asked.length).toBeGreaterThanOrEqual(3);
+		const keep = [
+			"pkg:alignSession",
+			"acp:session/new",
+			"acp:session/resume",
+			"acp:session/load",
+			"acp:session/close",
+			"acp:session/prompt",
+		];
+		const second = trace(current, keep).slice(
+			trace(current, keep).indexOf("acp:session/prompt") + 1,
+		);
+		// The second brief's open session is closed BEFORE any prompt, then opened again by its history.
+		expect(second).toEqual([
+			"acp:session/close",
+			expect.stringMatching(/^acp:session\/(resume|load)$/),
+			"pkg:alignSession",
+			"acp:session/prompt",
+		]);
+		expect(sessionOf(current, "c1")).toBe(first);
+		expect(current.ack("r2")[0]).toMatchObject({ outcome: "accepted" });
 	});
 
 	it("logs each changed entry by key, index and reason — never a path — before the restart", async () => {

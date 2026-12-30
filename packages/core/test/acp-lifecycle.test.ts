@@ -260,6 +260,21 @@ describe("readiness", () => {
 		expect(current.statusReports().at(-1)).toEqual({ ready: true });
 	});
 
+	it("judges the start's sign-in by the settings about to start (#3972 review)", async () => {
+		const seen: unknown[] = [];
+		const current = await startWith({
+			signInState: async (_instance, settings) => {
+				seen.push(settings);
+				return "unknown";
+			},
+		});
+		await until(() => current.readies() === 1);
+		expect(seen.length).toBeGreaterThan(0);
+		// 🔴 The start checks pass the settings: a package whose method is a setting judges THAT one.
+		expect(seen[0]).toBeTypeOf("object");
+		expect(seen[0]).not.toBeNull();
+	});
+
 	it("is ready with `unknown` at start", async () => {
 		const current = await startWith({ signInState: async () => "unknown" });
 		await until(() => current.readies() === 1);

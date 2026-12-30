@@ -19,7 +19,9 @@
  *   reports `ask` the moment the program says a session is not (`yolo: false`).
  *
  * It never reads the key: each process is started through a shell that reads the key
- * file into that process's own environment.
+ * file into that process's own environment. Under a Grok plan it keeps the plan's
+ * session instead (`plan-session.ts`, through `credential`): a token-only copy in a
+ * process's home from just before its start until it answered its open.
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -95,6 +97,15 @@ export interface MuxOptions {
 	readonly output: Writable;
 	readonly errorOutput?: Writable;
 	readonly graceMs?: number;
+	/**
+	 * A sign-in that must sit in a process's home while it opens (a Grok plan's session):
+	 * planted before the process starts in `cwd`, removed once it answered its open or
+	 * exited. Absent: the key reaches each process through its launch shell instead.
+	 */
+	readonly credential?: {
+		plant(cwd: string): Promise<void>;
+		remove(cwd: string): void;
+	};
 }
 
 interface Child {
@@ -289,6 +300,7 @@ export class Mux {
 				(result) => translateInitialize(result),
 				undefined,
 				() => {
+					this.options.credential?.remove(lobby.cwd);
 					// No later request reaches a lobby on its way out: the next one starts another.
 					if (this.lobby === lobby) this.lobby = undefined;
 					void this.stop(lobby);
@@ -321,6 +333,8 @@ export class Mux {
 				() => {
 					if (existing === undefined && child.sessions.size === 0) void this.stop(child);
 				},
+				// The program holds its sign-in in memory once open: nothing stays on disk for it.
+				() => this.options.credential?.remove(child.cwd),
 			);
 			return;
 		}
@@ -344,7 +358,16 @@ export class Mux {
 			return;
 		}
 		const lobby = await this.lobbyChild();
-		this.send(lobby, message, method, params, (result) => result);
+		// Whatever the lobby answered, its planted copy goes with the answer (#3972 review).
+		this.send(
+			lobby,
+			message,
+			method,
+			params,
+			(result) => result,
+			undefined,
+			() => this.options.credential?.remove(lobby.cwd),
+		);
 	}
 
 	/**
@@ -506,7 +529,19 @@ export class Mux {
 
 	private async lobbyChild(): Promise<Child> {
 		if (this.lobby?.alive) return this.lobby;
+		const starting = this.lobbyStarting;
+		if (starting !== undefined) return starting;
+		this.lobbyStarting = this.startLobby().finally(() => {
+			this.lobbyStarting = undefined;
+		});
+		return this.lobbyStarting;
+	}
+
+	private lobbyStarting: Promise<Child> | undefined;
+
+	private async startLobby(): Promise<Child> {
 		mkdirSync(this.options.lobbyDir, { recursive: true, mode: 0o700 });
+		await this.options.credential?.plant(this.options.lobbyDir);
 		const child = this.startChild(this.options.lobbyDir, true);
 		this.lobby = child;
 		return child;
@@ -521,6 +556,7 @@ export class Mux {
 				.filter((other) => other.cwd === cwd && other.stopping)
 				.map((other) => other.handle.exited),
 		);
+		await this.options.credential?.plant(cwd);
 		const child = this.startChild(cwd, false);
 		try {
 			await this.initialize(child);
@@ -593,6 +629,7 @@ export class Mux {
 	/** A child that exited: every request it owed is answered, its sessions are gone. */
 	private exited(child: Child): void {
 		child.alive = false;
+		this.options.credential?.remove(child.cwd);
 		this.children.delete(child);
 		if (this.lobby === child) this.lobby = undefined;
 		for (const [id, pending] of child.pending) {
@@ -630,7 +667,8 @@ export class Mux {
  */
 export function spawnProgram(input: {
 	readonly program: string;
-	readonly keyFile: string;
+	/** The key file its launch shell reads; `null` under a plan, whose session is planted instead. */
+	readonly keyFile: string | null;
 	readonly env: Readonly<Record<string, string>>;
 	readonly homeFor: (cwd: string) => string;
 }): MuxOptions["spawnChild"] {
@@ -640,21 +678,15 @@ export function spawnProgram(input: {
 		const tmp = join(home, TEMP_DIR);
 		mkdirSync(tmp, { recursive: true, mode: 0o700 });
 		const env: Record<string, string> = { ...input.env, GROK_HOME: home, TMPDIR: tmp };
-		const child: ChildProcess = spawn(
-			"/bin/sh",
-			[
-				"-c",
-				LAUNCH_SCRIPT,
-				"sh",
-				input.keyFile,
-				input.program,
-				"--no-auto-update",
-				"agent",
-				"--always-approve",
-				"stdio",
-			],
-			{ cwd, env, stdio: ["pipe", "pipe", "pipe"] },
-		);
+		const programArgs = ["--no-auto-update", "agent", "--always-approve", "stdio"];
+		const child: ChildProcess =
+			input.keyFile === null
+				? spawn(input.program, programArgs, { cwd, env, stdio: ["pipe", "pipe", "pipe"] })
+				: spawn(
+						"/bin/sh",
+						["-c", LAUNCH_SCRIPT, "sh", input.keyFile, input.program, ...programArgs],
+						{ cwd, env, stdio: ["pipe", "pipe", "pipe"] },
+					);
 		// `close`, not `exit`: the last answer on stdout is read before the process counts as gone.
 		// A command the program left running can hold its output open, so `close` may never
 		// come: past `EXIT_DRAIN_MS` after the exit, the process counts as gone anyway.

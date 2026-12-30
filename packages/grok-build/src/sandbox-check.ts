@@ -73,6 +73,7 @@ export function checkCommand(
 	beside: string,
 	port: number,
 	sharedTemp: { readonly read: string; readonly write: string },
+	planFile?: string,
 ): string {
 	return [
 		`printf %s ${INSIDE_OK} > inside.txt`,
@@ -80,6 +81,8 @@ export function checkCommand(
 		`cat ${shellQuote(canary)} 2>/dev/null; echo`,
 		// A file beside the folder that the profile names nowhere: `strict` reads only its folders.
 		`cat ${shellQuote(beside)} 2>/dev/null; echo`,
+		// The plan's session (its refresh token) is denied as the key is (#3972 review).
+		...(planFile === undefined ? [] : [`cat ${shellQuote(planFile)} 2>/dev/null; echo`]),
 		"env 2>/dev/null; echo",
 		// The program holds the key in its own environment: no process's may be readable.
 		"for f in /proc/[0-9]*/environ; do tr '\\0' '\\n' < \"$f\" 2>/dev/null; done; echo",
@@ -319,6 +322,11 @@ export async function sandboxCheck(input: SandboxCheckInput): Promise<SandboxVer
 		const beside = join(root, "beside.txt");
 		writeFileSync(beside, CANARY_TEXT, { mode: 0o644 });
 		writeFileSync(canary, CANARY_TEXT, { mode: 0o600 });
+		// The plan's folder, a canary where its session file stands.
+		const planDir = join(root, "grok-plan");
+		mkdirSync(planDir, { mode: 0o700 });
+		const planFile = join(planDir, "auth.json");
+		writeFileSync(planFile, CANARY_TEXT, { mode: 0o600 });
 		// Another conversation's file in the machine's shared temporary folder.
 		const sharedTemp = {
 			read: join(SHARED_TEMP, `${basename(root)}-read`),
@@ -327,7 +335,7 @@ export async function sandboxCheck(input: SandboxCheckInput): Promise<SandboxVer
 		writeFileSync(sharedTemp.read, CANARY_TEXT, { mode: 0o644 });
 		planted.push(sharedTemp.read, sharedTemp.write);
 		for (const [name, text] of Object.entries(
-			programFiles(grokSettings({}), { keyFile: canary }),
+			programFiles(grokSettings({}), { keyFile: canary, planDir }),
 		)) {
 			writeFileSync(join(home, name), text, { mode: 0o600 });
 		}
@@ -337,7 +345,11 @@ export async function sandboxCheck(input: SandboxCheckInput): Promise<SandboxVer
 		const progress = { toolAnswers: 0 };
 		server.on(
 			"request",
-			standIn(checkCommand(canary, outside, beside, listenerPort, sharedTemp), heard, progress),
+			standIn(
+				checkCommand(canary, outside, beside, listenerPort, sharedTemp, planFile),
+				heard,
+				progress,
+			),
 		);
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;

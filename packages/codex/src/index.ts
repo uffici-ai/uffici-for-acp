@@ -274,6 +274,8 @@ export function createCodexPackage(
 				catalog,
 			);
 		},
+		// The adapter's sign-in does not age inside an open session.
+		reopenBeforePrompt: (_session: HarnessSession) => false,
 		withheldPlatformTools: (_instance: Instance) => withheldFor(inForce),
 		turnLimitMs: () => TURN_LIMIT_MS,
 		// #3387 requirement 10: what the adapter answered (the tracker), after the instance

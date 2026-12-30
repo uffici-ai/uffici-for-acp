@@ -86,7 +86,11 @@ it starts. Every command runs in the program's own sandbox, confined to the agen
 working folder with no network, and the plugin declines any permission request that still
 arrives. The instance signs in with an xAI API key, written by `uffici sign-in` into the
 instance's home and read only by the launcher that starts the program, never by Uffici;
-the sandbox denies that file to every command. It runs on Linux amd64 only (Ubuntu 24.04
+the sandbox denies that file to every command. Where the platform offers it, an agent
+can sign in with a Grok plan instead: `uffici sign-in` runs the program's own device login,
+and the plugin keeps that sign-in in the instance's home, outside every conversation's home
+and denied to every command, renews it at xAI and never sends it to the platform; moving
+back to a key, signing in again or `uffici uninstall` ends it at xAI. It runs on Linux amd64 only (Ubuntu 24.04
 and Debian 13), where the sandbox needs `bubblewrap`, which
 [prepare the sandbox](#prepare-the-sandbox-on-linux) installs.
 

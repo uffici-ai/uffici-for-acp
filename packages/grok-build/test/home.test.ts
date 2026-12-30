@@ -23,6 +23,7 @@ import {
 	detectDrift,
 	devModelSeam,
 	hasKeyFile,
+	hasSignIn,
 	homePaths,
 	layoutHome,
 	MUX_BUNDLE,
@@ -31,9 +32,19 @@ import {
 	recordRunningDrift,
 	removeConversationHome,
 	SESSION_STORE_DIR,
+	SIGN_IN_METHOD_FILE,
+	settleSignIn,
+	signInMethodOf,
 	start,
 	templateDigest,
 } from "../src/home.ts";
+import {
+	ISSUER,
+	type IssuerFetch,
+	PLAN_DIR,
+	planAuthFile,
+	planSignOutFailed,
+} from "../src/plan-session.ts";
 import { PROGRAM_HASH_FILE, programPath } from "../src/program.ts";
 import { makeRig, type Rig } from "./support/plugin-dir.ts";
 
@@ -121,6 +132,7 @@ describe("a start", () => {
 				programPath(r.pluginDir),
 				paths.apiKeyFile,
 				r.instance.home,
+				"apiKey",
 			],
 			env: { PATH: "/bin", HOME: paths.osHome },
 			cwd: paths.osHome,
@@ -236,12 +248,91 @@ describe("a conversation's home", () => {
 		mkdirSync(join(paths.homes, "a", SESSION_STORE_DIR, "w", "s-1"), { recursive: true });
 		mkdirSync(join(paths.homes, "b", SESSION_STORE_DIR, "w", "s-2"), { recursive: true });
 		writeFileSync(join(paths.homes, "b", SESSION_STORE_DIR, "w", "s-3"), "file");
-		expect(removeConversationHome(r.instance, "../a")).toBe(false);
-		expect(removeConversationHome(r.instance, "s-3")).toBe(false);
-		expect(removeConversationHome(r.instance, "s-1")).toBe(true);
+		expect(removeConversationHome(r.instance, "../a", new Set())).toBe(false);
+		expect(removeConversationHome(r.instance, "s-3", new Set())).toBe(false);
+		expect(removeConversationHome(r.instance, "s-1", new Set())).toBe(true);
 		expect(existsSync(join(paths.homes, "a"))).toBe(false);
 		expect(existsSync(join(paths.homes, "b"))).toBe(true);
-		expect(removeConversationHome(r.instance, "s-1")).toBe(false);
+		expect(removeConversationHome(r.instance, "s-1", new Set())).toBe(false);
+	});
+
+	it("keeps a conversation's newer session when a reset's old one is removed (#3980)", () => {
+		const r = rig();
+		layoutHome(r.instance, { pluginDir: r.pluginDir });
+		const paths = homePaths(r.instance);
+		const folder = join(paths.homes, "a", SESSION_STORE_DIR, "w");
+		const oldId = "01a2c471-0000-7000-8000-000000000001";
+		const newId = "01a2c471-0000-7000-8000-000000000002";
+		mkdirSync(join(folder, oldId), { recursive: true });
+		mkdirSync(join(folder, newId), { recursive: true });
+		mkdirSync(join(folder, "commands"), { recursive: true });
+		expect(removeConversationHome(r.instance, oldId, new Set([newId]))).toBe(true);
+		expect(existsSync(join(folder, oldId))).toBe(false);
+		expect(existsSync(join(folder, newId))).toBe(true);
+		// The last session of the conversation takes the whole home with it.
+		expect(removeConversationHome(r.instance, newId, new Set())).toBe(true);
+		expect(existsSync(join(paths.homes, "a"))).toBe(false);
+	});
+
+	it("removes the whole home on a purge, whatever session nobody holds is left there (#3980)", () => {
+		const r = rig();
+		layoutHome(r.instance, { pluginDir: r.pluginDir });
+		const paths = homePaths(r.instance);
+		const folder = join(paths.homes, "a", SESSION_STORE_DIR, "w");
+		const purged = "01a2c471-0000-7000-8000-000000000005";
+		// A session opened and never prompted, or a directory a command made: nobody holds it.
+		const orphan = "01a2c471-0000-7000-8000-000000000006";
+		const elsewhere = "01a2c471-0000-7000-8000-000000000007";
+		mkdirSync(join(folder, purged), { recursive: true });
+		mkdirSync(join(folder, orphan), { recursive: true });
+		writeFileSync(join(folder, "prompt_history.jsonl"), "{}\n");
+		expect(removeConversationHome(r.instance, purged, new Set([elsewhere]))).toBe(true);
+		expect(existsSync(join(paths.homes, "a"))).toBe(false);
+	});
+
+	it("never reads a store's folder that is a link as holding a kept session (#3980)", () => {
+		const r = rig();
+		layoutHome(r.instance, { pluginDir: r.pluginDir });
+		const paths = homePaths(r.instance);
+		const store = join(paths.homes, "a", SESSION_STORE_DIR);
+		const id = "01a2c471-0000-7000-8000-000000000008";
+		const kept = "01a2c471-0000-7000-8000-000000000009";
+		mkdirSync(join(store, "w", id), { recursive: true });
+		mkdirSync(join(r.root, "outside", kept), { recursive: true });
+		symlinkSync(join(r.root, "outside"), join(store, "linked"));
+		expect(removeConversationHome(r.instance, id, new Set([kept]))).toBe(true);
+		expect(existsSync(join(paths.homes, "a"))).toBe(false);
+		expect(existsSync(join(r.root, "outside", kept))).toBe(true);
+	});
+
+	it("never removes a session through a home that is a link (#3980)", () => {
+		const r = rig();
+		layoutHome(r.instance, { pluginDir: r.pluginDir });
+		const paths = homePaths(r.instance);
+		const outside = join(r.root, "outside");
+		const id = "01a2c471-0000-7000-8000-00000000000a";
+		const kept = "01a2c471-0000-7000-8000-00000000000b";
+		mkdirSync(join(outside, SESSION_STORE_DIR, "w", id), { recursive: true });
+		mkdirSync(join(outside, SESSION_STORE_DIR, "w", kept), { recursive: true });
+		symlinkSync(outside, join(paths.homes, "a"));
+		expect(removeConversationHome(r.instance, id, new Set([kept]))).toBe(false);
+		expect(existsSync(join(outside, SESSION_STORE_DIR, "w", id))).toBe(true);
+	});
+
+	it("never removes a session through a store that is a link (#3980)", () => {
+		const r = rig();
+		layoutHome(r.instance, { pluginDir: r.pluginDir });
+		const paths = homePaths(r.instance);
+		const outside = join(r.root, "outside", "w");
+		const id = "01a2c471-0000-7000-8000-000000000003";
+		mkdirSync(join(outside, id), { recursive: true });
+		mkdirSync(join(outside, "01a2c471-0000-7000-8000-000000000004"), { recursive: true });
+		mkdirSync(join(paths.homes, "a"), { recursive: true });
+		symlinkSync(join(r.root, "outside"), join(paths.homes, "a", SESSION_STORE_DIR));
+		expect(
+			removeConversationHome(r.instance, id, new Set(["01a2c471-0000-7000-8000-000000000004"])),
+		).toBe(false);
+		expect(existsSync(join(outside, id))).toBe(true);
 	});
 
 	it("clears a store that is a link, never following it", () => {
@@ -259,7 +350,7 @@ describe("a conversation's home", () => {
 });
 
 describe("signing out", () => {
-	it("removes every home and the key file, and the key is never read", () => {
+	it("removes every home and the key file, and the key is never read", async () => {
 		const r = rig();
 		layoutHome(r.instance, { pluginDir: r.pluginDir });
 		const paths = homePaths(r.instance);
@@ -275,9 +366,95 @@ describe("signing out", () => {
 		mkdirSync(join(placeholder, "inner"), { recursive: true });
 		chmodSync(join(placeholder, "inner"), 0o000);
 		chmodSync(placeholder, 0o000);
-		clearInstance(r.instance);
+		await clearInstance(r.instance);
 		expect(existsSync(join(paths.homes, "a"))).toBe(false);
 		expect(hasKeyFile(r.instance)).toBe(false);
 		expect(existsSync(`${paths.apiKeyFile}.new`)).toBe(false);
+	});
+});
+
+describe("🔴 a Grok plan's session in the instance home", () => {
+	const plant = (r: Rig) => {
+		mkdirSync(join(r.instance.home, PLAN_DIR), { recursive: true });
+		writeFileSync(
+			planAuthFile(r.instance.home),
+			JSON.stringify({
+				[`${ISSUER}::u`]: {
+					key: "a",
+					auth_mode: "oidc",
+					refresh_token: "r",
+					oidc_issuer: ISSUER,
+					oidc_client_id: "c",
+				},
+			}),
+		);
+	};
+	const revoking = () => {
+		const calls: string[] = [];
+		const fetch: IssuerFetch = async (url) => {
+			calls.push(url);
+			return new Response(null, { status: 200 });
+		};
+		return { calls, fetch };
+	};
+
+	it("keeps the plan's session through a plan's start, and names the method for the multiplexer", async () => {
+		const r = rig();
+		layoutHome(r.instance, { pluginDir: r.pluginDir });
+		plant(r);
+		const issuer = revoking();
+		const options = {
+			pluginDir: r.pluginDir,
+			policyRoot: noPolicy(r),
+			env: {},
+			issuerFetch: issuer.fetch,
+		};
+		const command = await start(r.instance, {}, { signIn: "grokPlan" }, options);
+		expect(command.args.at(-1)).toBe("grokPlan");
+		expect(readFileSync(join(r.instance.home, SIGN_IN_METHOD_FILE), "utf8")).toBe("grokPlan\n");
+		expect(signInMethodOf(r.instance)).toBe("grokPlan");
+		expect(hasSignIn(r.instance)).toBe(true);
+		expect(readFileSync(join(homePaths(r.instance).template, "config.toml"), "utf8")).toContain(
+			'preferred_method = "oidc"',
+		);
+		expect(issuer.calls).toEqual([]);
+
+		await start(r.instance, {}, {}, options);
+		expect(issuer.calls).toEqual([`${ISSUER}/oauth2/revoke`]);
+		expect(existsSync(join(r.instance.home, PLAN_DIR))).toBe(false);
+		expect(signInMethodOf(r.instance)).toBe("apiKey");
+		expect(hasSignIn(r.instance)).toBe(false);
+		expect(planSignOutFailed(r.instance.home)).toBe(false);
+	});
+
+	it("revokes the plan's session on sign-out, and reads an unknown method as a key", async () => {
+		const r = rig();
+		layoutHome(r.instance, { pluginDir: r.pluginDir });
+		plant(r);
+		writeFileSync(join(r.instance.home, SIGN_IN_METHOD_FILE), "other\n");
+		expect(signInMethodOf(r.instance)).toBe("apiKey");
+		const issuer = revoking();
+		await clearInstance(r.instance, { pluginDir: r.pluginDir, issuerFetch: issuer.fetch });
+		expect(issuer.calls).toEqual([`${ISSUER}/oauth2/revoke`]);
+		expect(existsSync(join(r.instance.home, PLAN_DIR))).toBe(false);
+		expect(existsSync(join(r.instance.home, SIGN_IN_METHOD_FILE))).toBe(false);
+	});
+
+	it("settles the method before a start, for a sign-in run before the first one (#3972 review)", async () => {
+		const r = rig();
+		layoutHome(r.instance, { pluginDir: r.pluginDir });
+		const issuer = revoking();
+		const options = { pluginDir: r.pluginDir, env: {}, issuerFetch: issuer.fetch };
+		await settleSignIn(r.instance, { signIn: "grokPlan" }, options);
+		expect(signInMethodOf(r.instance)).toBe("grokPlan");
+		plant(r);
+		// Settings it cannot read change nothing: the start refuses them itself.
+		await settleSignIn(r.instance, { signIn: "nonsense" }, options);
+		expect(signInMethodOf(r.instance)).toBe("grokPlan");
+		expect(issuer.calls).toEqual([]);
+		await settleSignIn(r.instance, {}, options);
+		expect(signInMethodOf(r.instance)).toBe("apiKey");
+		expect(issuer.calls).toEqual([`${ISSUER}/oauth2/revoke`]);
+		expect(existsSync(join(r.instance.home, PLAN_DIR))).toBe(false);
 	});
 });

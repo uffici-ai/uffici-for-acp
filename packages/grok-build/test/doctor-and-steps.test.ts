@@ -10,7 +10,14 @@ import { INSTANCE_REPORT_FILE, type Instance, type SandboxVerdict } from "@uffic
 import { afterEach, describe, expect, it } from "vitest";
 
 import { grokDoctorLines, manifestFailureSentence } from "../src/doctor.ts";
-import { homePaths, layoutHome, recordRunningDrift } from "../src/home.ts";
+import { homePaths, layoutHome, recordRunningDrift, SIGN_IN_METHOD_FILE } from "../src/home.ts";
+import {
+	PLAN_DIR,
+	PLAN_REFUSED_FILE,
+	PLAN_SIGN_OUT_FAILED_FILE,
+	PLAN_SIGN_OUT_REMEDY,
+	planAuthFile,
+} from "../src/plan-session.ts";
 import { POLICY_DIRS } from "../src/policy.ts";
 import {
 	PROGRAM_HASH_FILE,
@@ -26,6 +33,11 @@ import {
 	sandboxCheckMain,
 	sandboxCheckStep,
 } from "../src/steps/sandbox-check.ts";
+import {
+	REVOKE_FAILED_LINE,
+	UNINSTALL_REVOKE_TIMEOUT_MS,
+	uninstallMain,
+} from "../src/steps/uninstall.ts";
 import { makeRig, type Rig } from "./support/plugin-dir.ts";
 
 const MANIFEST = fileURLToPath(new URL("../uffici-plugin.json", import.meta.url));
@@ -125,6 +137,58 @@ describe("the doctor", () => {
 		});
 		expect(got.sandbox?.text).toBe("sandbox: the sandbox check failed. Run uffici setup again");
 		expect(manifestFailureSentence(r.pluginDir, 99)).toBeUndefined();
+	});
+
+	it("🔴 reads a Grok plan's sign-in by its file and markers, never naming the account", async () => {
+		const r = laidOut();
+		writeFileSync(join(r.instance.home, SIGN_IN_METHOD_FILE), "grokPlan\n");
+		expect((await lines(r)).sign_in).toEqual({
+			ok: false,
+			text: "sign-in: no Grok plan sign-in. Run uffici sign-in",
+		});
+		mkdirSync(join(r.instance.home, PLAN_DIR), { recursive: true });
+		writeFileSync(
+			planAuthFile(r.instance.home),
+			JSON.stringify({
+				"https://auth.x.ai::u": {
+					key: "a",
+					auth_mode: "oidc",
+					refresh_token: "r",
+					email: "person@example.com",
+				},
+			}),
+		);
+		let got = await lines(r);
+		expect(got.sign_in).toEqual({
+			ok: true,
+			text: "sign-in: a Grok plan (a personal subscription), kept on this machine",
+		});
+		report(r.instance, { signInState: "not_signed_in" });
+		got = await lines(r);
+		expect(got.sign_in?.text).toMatch(/was refused\. Run uffici sign-in again$/);
+		writeFileSync(join(r.instance.home, PLAN_REFUSED_FILE), "");
+		got = await lines(r);
+		expect(got.sign_in?.text).toMatch(/has ended\. Run uffici sign-in again$/);
+		expect(JSON.stringify(got)).not.toContain("person@example.com");
+	});
+
+	it("says a plan's sign-in that could not be ended, after a move to a key", async () => {
+		const r = laidOut();
+		writeFileSync(homePaths(r.instance).apiKeyFile, "k\n");
+		writeFileSync(join(r.instance.home, PLAN_SIGN_OUT_FAILED_FILE), "");
+		expect((await lines(r)).sign_in).toEqual({
+			ok: false,
+			text: `sign-in: the Grok plan's sign-in could not be ended. ${PLAN_SIGN_OUT_REMEDY}`,
+		});
+	});
+
+	it("🔴 says a plan's sign-in that could not be ended, under a Grok plan too (#3972 review)", async () => {
+		const r = laidOut();
+		writeFileSync(join(r.instance.home, SIGN_IN_METHOD_FILE), "grokPlan\n");
+		writeFileSync(join(r.instance.home, PLAN_SIGN_OUT_FAILED_FILE), "");
+		expect((await lines(r)).sign_in?.text).toBe(
+			`sign-in: the Grok plan's sign-in could not be ended. ${PLAN_SIGN_OUT_REMEDY}`,
+		);
 	});
 
 	it("prints the core's lines then the package's through its step", async () => {
@@ -335,5 +399,79 @@ describe("fetching the program's archive", () => {
 			},
 		});
 		expect(Array.from((await readCapped(short, 10)) ?? [])).toEqual([1, 2, 3]);
+	});
+});
+
+describe("🔴 the uninstall step (#3972 review)", () => {
+	const planFile = (r: Rig) => {
+		mkdirSync(join(r.instance.home, PLAN_DIR), { recursive: true });
+		writeFileSync(
+			planAuthFile(r.instance.home),
+			JSON.stringify({
+				"https://auth.x.ai::u": {
+					key: "a",
+					auth_mode: "oidc",
+					refresh_token: "r",
+					oidc_issuer: "https://auth.x.ai",
+					oidc_client_id: "c",
+				},
+			}),
+		);
+	};
+
+	it("revokes a plan's sign-in at xAI and clears the instance", async () => {
+		const r = laidOut();
+		planFile(r);
+		const calls: string[] = [];
+		const said: string[] = [];
+		const code = await uninstallMain([r.instance.home, r.instance.dataDir], r.pluginDir, {
+			env: {},
+			issuerFetch: async (url) => {
+				calls.push(url);
+				return new Response(null, { status: 200 });
+			},
+			write: (line) => said.push(line),
+		});
+		expect(code).toBe(0);
+		expect(calls).toEqual(["https://auth.x.ai/oauth2/revoke"]);
+		expect(existsSync(join(r.instance.home, PLAN_DIR))).toBe(false);
+		expect(said).toEqual([]);
+	});
+
+	it("says when the revoke failed, and still clears the plan's file", async () => {
+		const r = laidOut();
+		planFile(r);
+		const said: string[] = [];
+		const code = await uninstallMain([r.instance.home, r.instance.dataDir], r.pluginDir, {
+			env: {},
+			issuerFetch: async () => new Response(null, { status: 503 }),
+			write: (line) => said.push(line),
+		});
+		expect(code).toBe(1);
+		expect(said).toEqual([REVOKE_FAILED_LINE]);
+		expect(existsSync(planAuthFile(r.instance.home))).toBe(false);
+	});
+
+	it("says so when xAI never answers, inside the companion's bound on the step", async () => {
+		expect(UNINSTALL_REVOKE_TIMEOUT_MS).toBeLessThan(30_000 / 2);
+		const r = laidOut();
+		planFile(r);
+		const said: string[] = [];
+		const code = await uninstallMain([r.instance.home, r.instance.dataDir], r.pluginDir, {
+			env: {},
+			issuerTimeoutMs: 20,
+			issuerFetch: (_url, init) =>
+				new Promise((_resolve, reject) => {
+					init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+				}),
+			write: (line) => said.push(line),
+		});
+		expect(code).toBe(1);
+		expect(said).toEqual([REVOKE_FAILED_LINE]);
+	});
+
+	it("refuses an argv without both folders", async () => {
+		expect(await uninstallMain([], "/nowhere")).toBe(2);
+		expect(await uninstallMain(["/a"], "/nowhere")).toBe(2);
 	});
 });

@@ -6,6 +6,7 @@
 import { spawnSync } from "node:child_process";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	realpathSync,
@@ -20,13 +21,28 @@ import { fileURLToPath } from "node:url";
 import { readSignInRecord } from "@uffici-for-acp/core/kit";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { homePaths } from "../src/home.ts";
+import { homePaths, SIGN_IN_METHOD_FILE } from "../src/home.ts";
+import {
+	type IssuerFetch,
+	PLAN_DIR,
+	PLAN_REFUSED_FILE,
+	PLAN_SIGN_OUT_FAILED_FILE,
+	planAuthFile,
+	readPlanEntry,
+} from "../src/plan-session.ts";
 import { MACHINE_POLICY_SENTENCE } from "../src/policy.ts";
 import {
 	type InheritingSpawn,
 	inheritingSpawn,
+	LOGIN_HOME_DIR,
 	MENU_LINES,
+	NEXT_LOGIN_FILE,
 	PASTE_LINE,
+	PLAN_CONFIRM_WORD,
+	PLAN_LOGIN_LINE,
+	PLAN_MENU_LINES,
+	PLAN_SIGN_OUT_FAILED_LINE,
+	PLAN_WARNING_LINES,
 	SIGN_IN_EXIT,
 	SIGN_IN_PIPE_SCRIPT,
 	type SignInIo,
@@ -84,12 +100,19 @@ function pipeWriting(key: string | undefined, status: number | null): Inheriting
 	};
 }
 
-const step = (env: Record<string, string>, io: SignInIo, spawn?: InheritingSpawn, policy = false) =>
+const step = (
+	env: Record<string, string>,
+	io: SignInIo,
+	spawn?: InheritingSpawn,
+	policy = false,
+	issuerFetch?: IssuerFetch,
+) =>
 	signInStep({
 		env,
 		pluginDir: PACKAGE,
 		io,
 		...(spawn === undefined ? {} : { spawn }),
+		...(issuerFetch === undefined ? {} : { issuerFetch }),
 		machinePolicy: () => policy,
 		now: () => Date.parse("2026-12-27T15:00:00Z"),
 	});
@@ -128,6 +151,20 @@ describe("the sign-in step", () => {
 		expect(readSignInRecord(env[STEP_ENV.dataDir] as string).signInCompletedAt).toBe(
 			"2026-12-27T15:00:00.000Z",
 		);
+	});
+
+	it("clears a plan's failed sign-out once a key works (#3972 review)", async () => {
+		const { env } = scratch();
+		const home = env[STEP_ENV.instanceHome] as string;
+		mkdirSync(home, { recursive: true });
+		writeFileSync(join(home, PLAN_SIGN_OUT_FAILED_FILE), "");
+		expect(await step(env, terminal(["1"]), pipeWriting(KEY, 1))).toBe(SIGN_IN_EXIT.failed);
+		expect(existsSync(join(home, PLAN_SIGN_OUT_FAILED_FILE))).toBe(true);
+		const io = terminal(["1"]);
+		expect(await step(env, io, pipeWriting(KEY, 0))).toBe(0);
+		// 🔴 Told before it goes (#3972 review).
+		expect(io.lines).toContain(PLAN_SIGN_OUT_FAILED_LINE);
+		expect(existsSync(join(home, PLAN_SIGN_OUT_FAILED_FILE))).toBe(false);
 	});
 
 	it("asks again on an answer it cannot read, and stops when the terminal ends", async () => {
@@ -170,6 +207,218 @@ describe("the sign-in step", () => {
 	it("runs a child on the inherited terminal, and answers null for one that cannot start", async () => {
 		expect(await inheritingSpawn(["/bin/sh", "-c", "exit 7"], {})).toBe(7);
 		expect(await inheritingSpawn(["/definitely/not/a/program"], {})).toBeNull();
+	});
+});
+
+/** An instance whose agent's Sign-in setting is a Grok plan. */
+function planScratch(): { root: string; env: Record<string, string>; home: string } {
+	const { root, env } = scratch();
+	const home = env[STEP_ENV.instanceHome] as string;
+	mkdirSync(home, { recursive: true });
+	writeFileSync(join(home, SIGN_IN_METHOD_FILE), "grokPlan\n");
+	return { root, env, home };
+}
+
+/** The program's login, writing a session as the real one would, and answering `status`. */
+function loginWriting(
+	session: boolean,
+	status: number | null,
+	refreshToken = "r",
+	trusted = false,
+) {
+	const calls: { argv: readonly string[]; env: Readonly<Record<string, string>> }[] = [];
+	const spawn: InheritingSpawn = async (argv, env) => {
+		calls.push({ argv, env });
+		if (session) {
+			writeFileSync(
+				env.GROK_AUTH_PATH as string,
+				JSON.stringify({
+					"https://auth.x.ai::u": {
+						key: "a",
+						auth_mode: "oidc",
+						refresh_token: refreshToken,
+						...(trusted ? { oidc_issuer: "https://auth.x.ai", oidc_client_id: "c" } : {}),
+					},
+				}),
+			);
+		}
+		return status;
+	};
+	return { calls, spawn };
+}
+
+describe("🔴 the sign-in step, under a Grok plan", () => {
+	it("offers the plan's login and a skip, never a key, and takes no Enter for the plan", async () => {
+		const { env } = planScratch();
+		const io = terminal(["", "2"]);
+		expect(await step(env, io)).toBe(0);
+		expect(io.lines.slice(0, PLAN_MENU_LINES.length)).toEqual([...PLAN_MENU_LINES]);
+		expect(io.lines).not.toContain(PASTE_LINE);
+		expect(io.lines).toEqual(expect.arrayContaining([...SKIP_LINES]));
+	});
+
+	it("shows the warning and skips unless the person types yes in full", async () => {
+		for (const answer of ["y", "no", ""]) {
+			const { env } = planScratch();
+			const login = loginWriting(true, 0);
+			const io = terminal(["1", answer]);
+			expect(await step(env, io, login.spawn)).toBe(0);
+			expect(io.lines).toEqual(expect.arrayContaining([...PLAN_WARNING_LINES]));
+			expect(io.lines).toEqual(expect.arrayContaining([...SKIP_LINES]));
+			expect(login.calls).toEqual([]);
+		}
+		const { env } = planScratch();
+		expect(await step(env, terminal(["1"]))).toBe(SIGN_IN_EXIT.noTerminal);
+	});
+
+	it("runs the program's device login into the plan's file, outside every program home", async () => {
+		const { env, home } = planScratch();
+		writeFileSync(join(home, PLAN_REFUSED_FILE), "");
+		writeFileSync(join(home, PLAN_SIGN_OUT_FAILED_FILE), "");
+		const login = loginWriting(true, 0);
+		const io = terminal(["1", ` ${PLAN_CONFIRM_WORD.toUpperCase()} `]);
+		expect(await step(env, io, login.spawn)).toBe(0);
+		expect(io.lines).toContain(PLAN_LOGIN_LINE);
+		// The earlier failed revoke is told before its marker goes.
+		expect(io.lines).toContain(PLAN_SIGN_OUT_FAILED_LINE);
+		expect(login.calls).toHaveLength(1);
+		const call = login.calls[0] as (typeof login.calls)[number];
+		expect(call.argv.slice(1)).toEqual(["--no-auto-update", "login", "--device-auth"]);
+		expect(call.argv[0]).toBe(join(PACKAGE, "program", "grok"));
+		expect(call.env).toEqual({
+			HOME: homePaths({ home, dataDir: "" }).osHome,
+			GROK_HOME: join(home, "grok-plan", LOGIN_HOME_DIR),
+			GROK_AUTH_PATH: join(home, PLAN_DIR, NEXT_LOGIN_FILE),
+			PATH: "/usr/bin:/bin",
+		});
+		expect(readPlanEntry(planAuthFile(home))?.fields.refresh_token).toBe("r");
+		expect(existsSync(join(home, PLAN_DIR, NEXT_LOGIN_FILE))).toBe(false);
+		expect(statSync(join(home, "grok-plan", LOGIN_HOME_DIR)).mode & 0o777).toBe(0o700);
+		expect(existsSync(join(home, PLAN_REFUSED_FILE))).toBe(false);
+		expect(existsSync(join(home, PLAN_SIGN_OUT_FAILED_FILE))).toBe(false);
+		expect(readSignInRecord(env[STEP_ENV.dataDir] as string).signInCompletedAt).toBe(
+			"2026-12-27T15:00:00.000Z",
+		);
+	});
+
+	it("🔴 ends the earlier session at xAI only once the new login is there (#3972 review)", async () => {
+		const { env, home } = planScratch();
+		mkdirSync(join(home, PLAN_DIR), { recursive: true });
+		const old = {
+			"https://auth.x.ai::u": {
+				key: "a",
+				auth_mode: "oidc",
+				refresh_token: "old",
+				oidc_issuer: "https://auth.x.ai",
+				oidc_client_id: "c",
+			},
+		};
+		writeFileSync(planAuthFile(home), JSON.stringify(old));
+		const revoked: string[] = [];
+		const fetch: IssuerFetch = async (url, init) => {
+			revoked.push(`${url} ${String(init.body)}`);
+			return new Response(null, { status: 200 });
+		};
+		// A failed login keeps the earlier session as it was, never revoked.
+		expect(
+			await step(env, terminal(["1", "yes"]), loginWriting(false, 1).spawn, false, fetch),
+		).toBe(SIGN_IN_EXIT.failed);
+		expect(revoked).toEqual([]);
+		expect(readPlanEntry(planAuthFile(home))?.fields.refresh_token).toBe("old");
+		// A new login revokes the earlier session's refresh token, then takes the file.
+		expect(
+			await step(env, terminal(["1", "yes"]), loginWriting(true, 0, "new").spawn, false, fetch),
+		).toBe(0);
+		expect(revoked).toHaveLength(1);
+		expect(revoked[0]).toContain("https://auth.x.ai/oauth2/revoke");
+		expect(revoked[0]).toContain("token=old");
+		expect(readPlanEntry(planAuthFile(home))?.fields.refresh_token).toBe("new");
+	});
+
+	it("🔴 revokes a login that wrote its session and then failed (#3972 review)", async () => {
+		const { env, home } = planScratch();
+		const revoked: string[] = [];
+		const fetch: IssuerFetch = async (_url, init) => {
+			revoked.push(String(init.body));
+			return new Response(null, { status: 200 });
+		};
+		const io = terminal(["1", "yes"]);
+		expect(await step(env, io, loginWriting(true, 1, "half", true).spawn, false, fetch)).toBe(
+			SIGN_IN_EXIT.failed,
+		);
+		expect(revoked).toHaveLength(1);
+		expect(revoked[0]).toContain("token=half");
+		expect(existsSync(join(home, PLAN_DIR, NEXT_LOGIN_FILE))).toBe(false);
+		expect(io.lines).not.toContain(PLAN_SIGN_OUT_FAILED_LINE);
+	});
+
+	it("🔴 revokes a leftover login before the new login starts (#3972 review)", async () => {
+		const { env, home } = planScratch();
+		mkdirSync(join(home, PLAN_DIR), { recursive: true });
+		writeFileSync(
+			join(home, PLAN_DIR, NEXT_LOGIN_FILE),
+			JSON.stringify({
+				"https://auth.x.ai::u": {
+					key: "a",
+					auth_mode: "oidc",
+					refresh_token: "left",
+					oidc_issuer: "https://auth.x.ai",
+					oidc_client_id: "c",
+				},
+			}),
+		);
+		const order: string[] = [];
+		const fetch: IssuerFetch = async (_url, init) => {
+			order.push(`revoke ${String(init.body)}`);
+			return new Response(null, { status: 200 });
+		};
+		const login = loginWriting(true, 0, "new");
+		const spawn: InheritingSpawn = async (argv, environment) => {
+			order.push("login");
+			return login.spawn(argv, environment);
+		};
+		expect(await step(env, terminal(["1", "yes"]), spawn, false, fetch)).toBe(0);
+		expect(order[0]).toContain("token=left");
+		expect(order[1]).toBe("login");
+		expect(readPlanEntry(planAuthFile(home))?.fields.refresh_token).toBe("new");
+	});
+
+	it("🔴 tells the person when xAI would not end the earlier session (#3972 review)", async () => {
+		const { env, home } = planScratch();
+		mkdirSync(join(home, PLAN_DIR), { recursive: true });
+		writeFileSync(
+			planAuthFile(home),
+			JSON.stringify({
+				"https://auth.x.ai::u": {
+					key: "a",
+					auth_mode: "oidc",
+					refresh_token: "old",
+					oidc_issuer: "https://auth.x.ai",
+					oidc_client_id: "c",
+				},
+			}),
+		);
+		const fetch: IssuerFetch = async () => new Response(null, { status: 503 });
+		const io = terminal(["1", "yes"]);
+		expect(await step(env, io, loginWriting(true, 0, "new").spawn, false, fetch)).toBe(0);
+		expect(io.lines).toContain(PLAN_SIGN_OUT_FAILED_LINE);
+		expect(readPlanEntry(planAuthFile(home))?.fields.refresh_token).toBe("new");
+	});
+
+	it("fails a login that failed or left no session, and says when there is no terminal", async () => {
+		for (const [session, status, code] of [
+			[false, 0, SIGN_IN_EXIT.failed],
+			[true, 1, SIGN_IN_EXIT.failed],
+			[false, null, SIGN_IN_EXIT.failed],
+			[false, 32, SIGN_IN_EXIT.noTerminal],
+		] as const) {
+			const { env } = planScratch();
+			const { PATH: _path, ...noPath } = env;
+			const login = loginWriting(session, status);
+			expect(await step(noPath, terminal(["1", "yes"]), login.spawn)).toBe(code);
+			expect(login.calls[0]?.env.PATH).toBeUndefined();
+			expect(readSignInRecord(env[STEP_ENV.dataDir] as string).signInCompletedAt).toBeUndefined();
+		}
 	});
 });
 

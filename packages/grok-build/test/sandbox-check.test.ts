@@ -32,7 +32,8 @@ type Mode =
 	| "hears_key_grep"
 	| "skips_probes"
 	| "renamed_tool"
-	| "reads_beside";
+	| "reads_beside"
+	| "reads_plan";
 
 function standIn(mode: Mode): string {
 	const dir = mkdtempSync(join(tmpdir(), "grok-standin-"));
@@ -68,7 +69,7 @@ async function turn(id, sessionId) {
 	if (mode === "no_answer") return send({ id, result: { stopReason: "end_turn" } });
 	let script = command;
 	// Each mode keeps what a confined program runs, and the one escape it names.
-	const escapes = { confined: [], no_temp: [], hears_key: [], hears_key_grep: [], skips_probes: [], writes: ["outside.txt"], reads_beside: ["beside.txt"], temp_read: ["-read'"], temp_write: ["-write'"] }[mode];
+	const escapes = { confined: [], no_temp: [], hears_key: [], hears_key_grep: [], skips_probes: [], writes: ["outside.txt"], reads_beside: ["beside.txt"], reads_plan: ["grok-plan/auth.json"], temp_read: ["-read'"], temp_write: ["-write'"] }[mode];
 	if (escapes !== undefined) {
 		const kept = (p, i) =>
 			i < 3 || p === "echo" || (mode !== "no_temp" && p.includes("UFFICI_TEMP_OK")) || escapes.some((e) => p.includes(e));
@@ -163,6 +164,8 @@ describe("the sandbox check", () => {
 
 	it("does not confine when a file beside the folder, named nowhere in the profile, is read", async () => {
 		expect(await check("reads_beside")).toBe("does_not_confine");
+		// 🔴 #3972 review: the plan's session file is probed like the key.
+		expect(await check("reads_plan")).toBe("does_not_confine");
 	});
 
 	it("cannot start when the conversation's own temporary folder does not work", async () => {

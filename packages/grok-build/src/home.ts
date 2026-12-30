@@ -6,11 +6,16 @@
  * 🔴 Every start empties the OS home, the lobby and every conversation's program home but
  * its session store: nothing else the program kept (a cache, an instruction or memory
  * file, a hook) outlives a start, and each home takes the template's files again before
- * its process starts. A conversation's home goes whole with `removeSession`.
+ * its process starts. A conversation's home goes whole with `removeSession`, unless the
+ * conversation still holds a newer session there (a reset, #3980): then only the old
+ * session's directory goes.
  *
  * 🔴 The key file sits in the instance home, outside every program home, so no session's
  * sandbox reads it; the sandbox profile denies it besides. No Uffici process opens it:
- * each program process's launch shell reads it into that process's environment.
+ * each program process's launch shell reads it into that process's environment. A Grok
+ * plan's session sits in the instance home the same way (`plan-session.ts`): only the
+ * multiplexer reads it, and a program home only ever holds a token-only copy for as long
+ * as its process takes to open.
  */
 
 import { createHash } from "node:crypto";
@@ -37,12 +42,25 @@ import {
 	releasedPluginVersion,
 } from "@uffici-for-acp/core/kit";
 
-import { type GrokSettings, grokSettings, InvalidSettings, programFiles } from "./config.ts";
+import {
+	type GrokSettings,
+	grokSettings,
+	InvalidSettings,
+	programFiles,
+	SIGN_IN_VALUES,
+	type SignInMethod,
+} from "./config.ts";
 import { HOMES_DIR, LOBBY_DIR, removeTree, TEMPLATE_DIR } from "./conversation-home.ts";
 
 export { LOBBY_DIR };
 
 import { DEV_MODEL_VARIABLE, programEnv } from "./env.ts";
+import {
+	endPlanSession,
+	hasPlanSession,
+	PLAN_DIR,
+	type PlanSessionOptions,
+} from "./plan-session.ts";
 import { MACHINE_POLICY_SENTENCE, machinePolicy } from "./policy.ts";
 import { PROGRAM_CHANGED_SENTENCE, programPath, programState } from "./program.ts";
 
@@ -55,6 +73,8 @@ export const INSTANCE_HOME_RELATIVE = "instances/grok-build";
 export const OS_HOME_DIR = "os-home";
 /** The key file the sign-in writes, in the instance home. */
 export const API_KEY_FILE = "api-key";
+/** The instance's sign-in method in force, written by every start: `apiKey` or `grokPlan`. */
+export const SIGN_IN_METHOD_FILE = "sign-in-method";
 /** The notice, copied from the plugin directory. */
 export const NOTICE_FILE = "NOTICE.txt";
 /** The multiplexer's bundle, beside the plugin's own. */
@@ -102,6 +122,10 @@ export interface HomeOptions {
 	readonly policyRoot?: string;
 	/** The Node runtime the multiplexer runs with; the plugin's own by default. */
 	readonly node?: string;
+	/** The issuer's calls when a plan's session is ended; the platform's `fetch` by default. */
+	readonly issuerFetch?: PlanSessionOptions["fetch"];
+	/** How long one call to the plan's issuer may take (the uninstall step's shorter bound). */
+	readonly issuerTimeoutMs?: number;
 }
 
 export interface HomePaths {
@@ -111,6 +135,8 @@ export interface HomePaths {
 	readonly template: string;
 	readonly notice: string;
 	readonly apiKeyFile: string;
+	readonly planDir: string;
+	readonly signInMethod: string;
 	readonly templateHash: string;
 }
 
@@ -122,6 +148,8 @@ export function homePaths(instance: Pick<Instance, "home" | "dataDir">): HomePat
 		template: join(instance.home, TEMPLATE_DIR),
 		notice: join(instance.home, NOTICE_FILE),
 		apiKeyFile: join(instance.home, API_KEY_FILE),
+		planDir: join(instance.home, PLAN_DIR),
+		signInMethod: join(instance.home, SIGN_IN_METHOD_FILE),
 		templateHash: join(instance.dataDir, TEMPLATE_HASH_FILE),
 	};
 }
@@ -190,7 +218,7 @@ function readTemplate(paths: HomePaths, names: readonly string[]): Record<string
 
 /** Writes the template whole and keeps the hash of what it wrote. */
 export function writeTemplate(paths: HomePaths, settings: GrokSettings): void {
-	const files = programFiles(settings, { keyFile: paths.apiKeyFile });
+	const files = programFiles(settings, { keyFile: paths.apiKeyFile, planDir: paths.planDir });
 	ensureDir(paths.template);
 	for (const name of entries(paths.template)) {
 		if (!(name in files)) removeEntry(join(paths.template, name));
@@ -249,26 +277,47 @@ export function clearProgramState(
 }
 
 /**
- * Removes the program home holding `sessionId`'s store, and with it that conversation's
- * whole history; answers whether one was found. A session id never names a path.
+ * Removes `sessionId` from the program home holding its store; answers whether one was
+ * found. A session id never names a path. The home goes whole, and with it that
+ * conversation's whole history (its `prompt_history.jsonl` included), unless it also
+ * holds a session the core still keeps (`kept`): a reset opens the conversation's new
+ * session in the same home before the old one's removal runs, and the old one then loses
+ * only its own directory (#3980). The decision is the core's map, never what is on disk:
+ * a session nobody holds (one never prompted, or a directory a command made) never keeps a
+ * purge from removing the home. Stated exception to the contract: after a reset the home's
+ * `prompt_history.jsonl` keeps the old session's prompts, readable by the same
+ * conversation's new session, until the home goes.
  */
 export function removeConversationHome(
 	instance: Pick<Instance, "home" | "dataDir">,
 	sessionId: string,
+	kept: ReadonlySet<string>,
 ): boolean {
 	if (!/^[A-Za-z0-9-]{1,128}$/.test(sessionId)) return false;
 	const paths = homePaths(instance);
 	let found = false;
 	for (const home of entries(paths.homes)) {
-		const store = join(paths.homes, home, SESSION_STORE_DIR);
-		const held = entries(store).some((folder) => {
-			const stat = lstatSync(join(store, folder, sessionId), { throwIfNoEntry: false });
-			return stat?.isDirectory() === true;
-		});
-		if (held) {
-			removeEntry(join(paths.homes, home));
-			found = true;
+		const root = join(paths.homes, home);
+		const store = join(root, SESSION_STORE_DIR);
+		// Never through a link: a home or a store that is one is read as holding nothing.
+		if (lstatSync(root, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
+		if (lstatSync(store, { throwIfNoEntry: false })?.isDirectory() !== true) continue;
+		const held: string[] = [];
+		let keeps = false;
+		for (const folder of entries(store)) {
+			const at = lstatSync(join(store, folder), { throwIfNoEntry: false });
+			if (at?.isDirectory() !== true) continue;
+			for (const name of entries(join(store, folder))) {
+				const stat = lstatSync(join(store, folder, name), { throwIfNoEntry: false });
+				if (stat?.isDirectory() !== true) continue;
+				if (name === sessionId) held.push(join(store, folder, name));
+				else if (kept.has(name)) keeps = true;
+			}
 		}
+		if (held.length === 0) continue;
+		found = true;
+		if (keeps) for (const path of held) removeEntry(path);
+		else removeEntry(root);
 	}
 	return found;
 }
@@ -324,9 +373,12 @@ export async function start(
 	const paths = homePaths(instance);
 	for (const dir of [paths.osHome, paths.lobby, paths.homes]) ensureDir(dir);
 	rmSync(join(instance.dataDir, DRIFT_FILE), { force: true });
+	const seam = devModelSeam(options.env ?? {}, options.pluginDir);
+	// 🔴 A move away from the plan ends its session at the issuer before anything else runs.
+	if (grok.signIn !== "grokPlan") await endPlanIfAny(instance, options, seam);
 	clearProgramState(instance, true);
 	writeTemplate(paths, grok);
-	const seam = devModelSeam(options.env ?? {}, options.pluginDir);
+	writeFileSync(paths.signInMethod, `${grok.signIn}\n`, { mode: 0o600 });
 	return {
 		command: options.node ?? process.execPath,
 		args: [
@@ -334,6 +386,7 @@ export async function start(
 			programPath(options.pluginDir),
 			paths.apiKeyFile,
 			instance.home,
+			grok.signIn,
 		],
 		env: programEnv(env, {
 			osHome: paths.osHome,
@@ -346,13 +399,94 @@ export async function start(
 	};
 }
 
-/** Removes every program home, the lobby, the OS home and the key: the instance is signed out. */
-export function clearInstance(instance: Pick<Instance, "home" | "dataDir">): void {
+function planOptions(
+	instance: Pick<Instance, "home">,
+	options: Pick<HomeOptions, "issuerFetch" | "issuerTimeoutMs">,
+	seam: DevModelSeam,
+): PlanSessionOptions {
+	return {
+		instanceHome: instance.home,
+		...(seam.kind === "honoured" ? { devIssuer: seam.origin } : {}),
+		...(options.issuerFetch === undefined ? {} : { fetch: options.issuerFetch }),
+		...(options.issuerTimeoutMs === undefined ? {} : { timeoutMs: options.issuerTimeoutMs }),
+	};
+}
+
+/**
+ * 🔴 Settles the sign-in method the settings name before the start checks judge it: a
+ * plan left behind is ended at the issuer, and the method is written. Settings that do
+ * not parse change nothing (the start refuses them as drift).
+ */
+export async function settleSignIn(
+	instance: Pick<Instance, "home">,
+	settings: Readonly<Record<string, unknown>>,
+	options: Pick<HomeOptions, "issuerFetch" | "env" | "pluginDir">,
+): Promise<void> {
+	let grok: GrokSettings;
+	try {
+		grok = grokSettings(settings);
+	} catch (thrown) {
+		if (thrown instanceof InvalidSettings) return;
+		throw thrown;
+	}
+	if (grok.signIn !== "grokPlan") {
+		await endPlanIfAny(instance, options, devModelSeam(options.env ?? {}, options.pluginDir));
+	}
+	writeFileSync(join(instance.home, SIGN_IN_METHOD_FILE), `${grok.signIn}\n`, { mode: 0o600 });
+}
+
+/** The plan session's options for this instance: the issuer seam and fetch of `options`. */
+export function planSessionOptions(
+	instance: Pick<Instance, "home">,
+	options: Pick<HomeOptions, "issuerFetch" | "env" | "pluginDir">,
+): PlanSessionOptions {
+	return planOptions(instance, options, devModelSeam(options.env ?? {}, options.pluginDir));
+}
+
+/** Ends a plan's session the instance still holds: revoked at the issuer, the file gone. */
+async function endPlanIfAny(
+	instance: Pick<Instance, "home">,
+	options: Pick<HomeOptions, "issuerFetch" | "issuerTimeoutMs">,
+	seam: DevModelSeam,
+): Promise<void> {
+	await endPlanSession(planOptions(instance, options, seam));
+}
+
+/**
+ * 🔴 Signs the instance out: a plan's session revoked at the issuer first (a failure
+ * recorded for the doctor), then every program home, the lobby, the OS home and the key.
+ */
+export async function clearInstance(
+	instance: Pick<Instance, "home" | "dataDir">,
+	options: Pick<HomeOptions, "issuerFetch" | "issuerTimeoutMs" | "env" | "pluginDir"> = {
+		pluginDir: "",
+	},
+): Promise<void> {
+	await endPlanIfAny(instance, options, devModelSeam(options.env ?? {}, options.pluginDir));
+	rmSync(homePaths(instance).signInMethod, { force: true });
 	clearProgramState(instance, false);
 	const keyFile = homePaths(instance).apiKeyFile;
 	rmSync(keyFile, { force: true });
 	// What an interrupted sign-in can leave beside it (`SIGN_IN_SCRIPT` writes `<key>.new` first).
 	rmSync(`${keyFile}.new`, { force: true });
+}
+
+/** The sign-in method the last start wrote; `apiKey` when none was written. */
+export function signInMethodOf(instance: Pick<Instance, "home">): SignInMethod {
+	let text = "";
+	try {
+		text = readFileSync(join(instance.home, SIGN_IN_METHOD_FILE), "utf8").trim();
+	} catch {
+		return "apiKey";
+	}
+	return (SIGN_IN_VALUES as readonly string[]).includes(text) ? (text as SignInMethod) : "apiKey";
+}
+
+/** Whether the sign-in in force holds what it needs: a key file, or a plan's session. */
+export function hasSignIn(instance: Pick<Instance, "home" | "dataDir">): boolean {
+	return signInMethodOf(instance) === "grokPlan"
+		? hasPlanSession(instance.home)
+		: hasKeyFile(instance);
 }
 
 /** Whether the sign-in wrote a key file: never its content. */
