@@ -569,3 +569,16 @@ describe("🔴 the step's source (#3387 requirement 3, 13)", () => {
 		expect(step).toMatch(/stdio: "inherit"/);
 	});
 });
+
+/**
+ * Every program the pipe names by path is at that path on macOS AND Linux: no CI job
+ * runs on a Mac, and `/bin/grep` (Linux only) failed every key sign-in there (#4107).
+ */
+describe("the pipe names only programs at the same path on macOS and Linux", () => {
+	it("uses no other absolute program path", () => {
+		const PORTABLE = ["/bin/mv", "/bin/rm", "/bin/stty", "/usr/bin/head", "/usr/bin/tr"];
+		const named = [...SIGN_IN_PIPE_SCRIPT.matchAll(/\/(?:usr\/)?s?bin\/[a-z]+/g)].map((m) => m[0]);
+		expect(named.length).toBeGreaterThan(0);
+		expect(named.filter((path) => !PORTABLE.includes(path))).toEqual([]);
+	});
+});

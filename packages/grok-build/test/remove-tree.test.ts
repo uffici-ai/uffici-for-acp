@@ -47,7 +47,8 @@ describe("removeTree", () => {
 	});
 
 	it("opens every folder and removes again when the first remove is refused", () => {
-		for (const code of ["EACCES", "EPERM"]) {
+		// Linux refuses with EACCES or EPERM, macOS with ENOTEMPTY (#4107).
+		for (const code of ["EACCES", "EPERM", "ENOTEMPTY"]) {
 			const root = tree();
 			refusals.codes = [code];
 			removeTree(root);

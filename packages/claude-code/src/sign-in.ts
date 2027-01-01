@@ -46,7 +46,7 @@ trap 'exit 130' HUP INT TERM
 /bin/stty -echo || exit 32
 umask 077
 /usr/bin/head -n 1 > "$1.new" || exit 30
-/bin/grep -q '[^[:space:]]' "$1.new" || { /bin/rm -f "$1.new"; exit 30; }
+[ -n "$(/usr/bin/tr -d '[:space:]' < "$1.new")" ] || { /bin/rm -f "$1.new"; exit 30; }
 /bin/mv -f "$1.new" "$1"
 `;
 

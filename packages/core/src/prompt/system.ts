@@ -35,6 +35,8 @@ export const SYSTEM_BLOCK_CLOSE = "<<</uffici-context>>>";
 /** The scopes this plugin names itself; any other scope is still rendered, with its name. */
 export const KNOWN_SCOPES: readonly string[] = [
 	"identity",
+	// The agent's own standing rules (#4078), named by its brain.
+	"brain",
 	"organization",
 	"folder",
 	"conversation",

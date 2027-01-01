@@ -80,6 +80,22 @@ describe("renderSystemBlock", () => {
 		expect(block).not.toContain("(folder)");
 	});
 
+	it("renders the agent's brain under its own name, first, without a scope note (#4078)", () => {
+		const block = renderSystemBlock({
+			context: {
+				blocks: [
+					{ name: "Your brain", scope: "brain", tokens: 1, text: "Sign every reply." },
+					{ name: "Organization", scope: "organization", tokens: 1, text: "Be brief." },
+				],
+				tokens: 2,
+				bounded: false,
+			},
+		});
+		expect(block).toContain("## Your brain\nSign every reply.");
+		expect(block).not.toContain("(brain)");
+		expect(block.indexOf("## Your brain")).toBeLessThan(block.indexOf("## Organization"));
+	});
+
 	it("names a scope it does not know beside the level's name", () => {
 		const block = renderSystemBlock({
 			context: {

@@ -4,7 +4,7 @@
  * and any other failure is not swallowed.
  */
 
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -43,7 +43,8 @@ afterEach(() => {
 });
 
 function folder(): string {
-	const root = mkdtempSync(join(tmpdir(), "grok-race-"));
+	// The walk keys on the real path; macOS's temporary folder is a link (#4107).
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "grok-race-")));
 	dirs.push(root);
 	mkdirSync(join(root, "a", ".git"), { recursive: true });
 	mkdirSync(join(root, "b"));

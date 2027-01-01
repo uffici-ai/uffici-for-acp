@@ -38,7 +38,8 @@ export function removeTree(path: string): void {
 		rmSync(path, { recursive: true, force: true });
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException).code;
-		if (code !== "EACCES" && code !== "EPERM") throw error;
+		// macOS reports a folder it could not open as ENOTEMPTY on its parent (#4107).
+		if (code !== "EACCES" && code !== "EPERM" && code !== "ENOTEMPTY") throw error;
 		openFolders(path);
 		rmSync(path, { recursive: true, force: true });
 	}
