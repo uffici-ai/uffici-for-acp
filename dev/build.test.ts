@@ -27,6 +27,7 @@ import {
 	metafilePath,
 	noticeOffences,
 	packageLicense,
+	packageVersion,
 	ROOT,
 	stagedDir,
 } from "./build.ts";
@@ -137,12 +138,16 @@ describe("the notice's third-party section", () => {
 	const meta = () => JSON.parse(readFileSync(metafilePath(out, "codex"), "utf8")) as Metafile;
 	const notice = () => readFileSync(join(ROOT, "NOTICE"), "utf8");
 
-	it("names every package the bundler put into index.js, with its licence", () => {
+	it("names every package the bundler put into index.js, with its installed version and licence", () => {
 		const packages = bundledPackages(meta());
 		expect(packages).toContain("ws");
 		expect(
 			noticeOffences(
-				packages.map((name) => ({ name, license: packageLicense(name) })),
+				packages.map((name) => ({
+					name,
+					license: packageLicense(name),
+					version: packageVersion(name),
+				})),
 				notice(),
 			),
 		).toEqual([]);
@@ -153,6 +158,12 @@ describe("the notice's third-party section", () => {
 			"left-pad (WTFPL) is bundled and not named in the notice",
 		]);
 		expect(noticeOffences([], "no section")).toEqual(["the notice has no third-party section"]);
+		// #4117: a bump that leaves the notice on the old version is refused.
+		const stale = "Third-party code bundled into index.js:\n\n- ws 8.23.1, MIT License\n";
+		expect(noticeOffences([{ name: "ws", license: "MIT", version: "8.23.4" }], stale)).toEqual([
+			"ws 8.23.4 (MIT) is bundled and not named in the notice",
+		]);
+		expect(noticeOffences([{ name: "ws", license: "MIT", version: "8.23.1" }], stale)).toEqual([]);
 		expect(
 			bundledPackages({
 				inputs: {

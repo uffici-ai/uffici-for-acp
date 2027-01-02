@@ -113,21 +113,30 @@ export function bundledPackages(meta: Metafile): string[] {
 	return [...names].sort();
 }
 
-/** Every bundled package the notice's third-party section does not name with its licence. */
+/**
+ * Every bundled package the notice's third-party section does not name with its licence,
+ * and, when the version is given, with that exact version (a bump that leaves the notice
+ * behind ships the wrong version to customers, #4117).
+ */
 export function noticeOffences(
-	packages: readonly { name: string; license: string }[],
+	packages: readonly { name: string; license: string; version?: string }[],
 	notice: string,
 ): string[] {
 	const section = notice.slice(notice.indexOf("Third-party code"));
 	if (!notice.includes("Third-party code")) return ["the notice has no third-party section"];
 	return packages
 		.filter(
-			({ name, license }) =>
-				!new RegExp(`^- ${escapeRegExp(name)} \\S+, ${escapeRegExp(license)}\\b`, "m").test(
-					section,
-				),
+			({ name, license, version }) =>
+				!new RegExp(
+					`^- ${escapeRegExp(name)} ${version === undefined ? "\\S+" : escapeRegExp(version)}, ${escapeRegExp(license)}\\b`,
+					"m",
+				).test(section),
 		)
-		.map(({ name, license }) => `${name} (${license}) is bundled and not named in the notice`);
+		.map(({ name, license, version }) =>
+			version === undefined
+				? `${name} (${license}) is bundled and not named in the notice`
+				: `${name} ${version} (${license}) is bundled and not named in the notice`,
+		);
 }
 
 function escapeRegExp(text: string): string {
@@ -135,20 +144,27 @@ function escapeRegExp(text: string): string {
 }
 
 /** A bundled package's declared licence, read from its own manifest in the first package that has it. */
-export function packageLicense(
+export function packageLicense(name: string, from?: readonly string[]): string {
+	return packageManifest(name, from)?.license ?? "UNKNOWN";
+}
+
+/** A bundled package's installed version, read from the same manifest as its licence. */
+export function packageVersion(name: string, from?: readonly string[]): string {
+	return packageManifest(name, from)?.version ?? "UNKNOWN";
+}
+
+function packageManifest(
 	name: string,
 	from: readonly string[] = ["core", "codex", "claude-code", "grok-build"].map((pkg) =>
 		join(ROOT, "packages", pkg),
 	),
-): string {
+): { license?: string; version?: string } | undefined {
 	for (const dir of from) {
 		const manifest = join(dir, "node_modules", name, "package.json");
 		if (!existsSync(manifest)) continue;
-		return (
-			(JSON.parse(readFileSync(manifest, "utf8")) as { license?: string }).license ?? "UNKNOWN"
-		);
+		return JSON.parse(readFileSync(manifest, "utf8")) as { license?: string; version?: string };
 	}
-	return "UNKNOWN";
+	return undefined;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
