@@ -31,7 +31,11 @@ describe("the plugin's hello", () => {
 			harness: "testkit",
 			harnessVersion: "0.9.1",
 			contextBudgetTokens: 61_200,
-			capabilities: { conversationFolders: true, prefetchAttachments: { maxBytes: 26_214_400 } },
+			capabilities: {
+				conversationFolders: true,
+				prefetchAttachments: { maxBytes: 26_214_400 },
+				brainRecall: true,
+			},
 			harnessSupport: { range: "=0.9.0", supported: false },
 			drift: { mcpServers: ["a", "b".repeat(64)], localMemory: [] },
 		});

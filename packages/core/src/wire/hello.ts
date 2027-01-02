@@ -146,6 +146,9 @@ export function pluginHello(facts: HelloFacts, token: string): Record<string, un
 			conversationFolders: true,
 			prefetchAttachments: { maxBytes: PREFETCH_MAX_BYTES },
 			harnessSettings: {},
+			// #4165: every recall reaches the agent's own brain too, where Uffici
+			// answers it; a hit from it names level `brain`.
+			brainRecall: true,
 		},
 		instance: { ...facts.instance },
 		...(facts.harnessSupport === undefined ? {} : { harnessSupport: facts.harnessSupport }),

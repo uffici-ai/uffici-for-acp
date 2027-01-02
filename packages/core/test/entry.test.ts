@@ -41,6 +41,7 @@ describe("runEntry", () => {
 				conversationFolders: true,
 				prefetchAttachments: { maxBytes: 26_214_400 },
 				harnessSettings: {},
+				brainRecall: true,
 			},
 			// No adapter version and no model from the test package: an empty `instance`.
 			instance: {},

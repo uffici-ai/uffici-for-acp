@@ -97,7 +97,7 @@ export function renderRecall(payload: unknown): { text: string; hits: number } |
 			return undefined;
 		}
 		const [first = "", ...rest] = text.trim().split(/\r?\n/);
-		lines.push(`- [${level}] ${first} (${urn})`);
+		lines.push(`- [${levelLabel(level)}] ${first} (${urn})`);
 		for (const line of rest) lines.push(`  ${line}`);
 	}
 	const flagged = degraded || (Array.isArray(payload.missing) && payload.missing.length > 0);
@@ -149,4 +149,11 @@ export async function recallPart(
 	}
 	wire.log.info("memory.recalled", { event: "memory.recalled", requestId, hits: rendered.hits });
 	return rendered.text === "" ? undefined : { kind: "recall", text: rendered.text };
+}
+
+/** How a hit's level reads to the agent (#4165): a brain hit is the agent's OWN brain, never named by its id or its name. */
+export const BRAIN_LEVEL_LABEL = "your brain";
+
+function levelLabel(level: string): string {
+	return level === "brain" ? BRAIN_LEVEL_LABEL : level;
 }

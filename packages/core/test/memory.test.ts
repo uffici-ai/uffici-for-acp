@@ -83,6 +83,18 @@ describe("the brief's recall", () => {
 		expect(clipQuery(`${"a".repeat(MAX_QUERY_CHARS)}END`).endsWith("END")).toBe(true);
 	});
 
+	it("names a brain hit as the agent's own brain, never by an id (#4165)", async () => {
+		const wire = new FakeWire(
+			new Set(["memory"]),
+			ok({ hits: [{ ...FACT, level: "brain" }], degraded: false }),
+		);
+		const part = await recallPart(wire, "r1", { delta: [member("the invoice?")] });
+		expect(part).toEqual({
+			kind: "recall",
+			text: `${RECALL_HEADING}\n- [your brain] The invoice is due Friday. (${FACT.urn})\n  Paid by transfer.`,
+		});
+	});
+
 	it("is a fenced `recall` part with each fact's level and URN, the later lines under it", async () => {
 		const wire = new FakeWire(new Set(["memory"]), ok({ hits: [FACT], degraded: false }));
 		const part = await recallPart(wire, "r1", { delta: [member("the invoice?")] });

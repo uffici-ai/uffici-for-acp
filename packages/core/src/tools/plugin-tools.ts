@@ -69,7 +69,7 @@ export const PLUGIN_TOOLS: readonly PresentedTool[] = Object.freeze(
 		{
 			name: "uffici_recall",
 			description:
-				"Search this organization's Uffici memory for facts relevant to a query: the organization, the folders this conversation sits in, and this conversation. Each hit names its level and its fact URN; the closest level wins when two say the same thing.",
+				"Search this organization's Uffici memory for facts relevant to a query: the organization, the folders this conversation sits in, this conversation, and your own brain. Each hit names its level and its fact URN; the closest level wins when two say the same thing.",
 			inputSchema: object(
 				{
 					query: { type: "string", description: "What to look for." },
